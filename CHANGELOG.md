@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 – 2026-12-23
 
 Tried on a Pi 5 with AmigaSYS and AmiKit: the network, IBrowse, a screen
 capture, and a USB stick and a mouse unplugged as it ran. Not yet on a Pi 4,
