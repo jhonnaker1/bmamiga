@@ -150,7 +150,17 @@ tools/pi4scaler/run_tests.sh
 tools/pi4kms/run_tests.sh
 ```
 
-`build_sdcard.sh` runs all three first (the simulator's on macOS only)
+`tools/update/test/run_tests.py` builds the BMAmiga Updater (`src/update/`)
+with the PC's C compiler (`cc`, or `HOST_CC`, with AddressSanitizer) and runs
+it on test cards: updates, downgrades, repairs, bad packages and a power cut
+at every step. With Node.js on the PATH it also tests the web UI's Update
+page. `--cache DIR` adds a test with two real releases (see the script).
+
+```
+python3 tools/update/test/run_tests.py
+```
+
+`build_sdcard.sh` runs all four first (the simulator's on macOS only)
 and stops if any test fails; `--skip-tests` leaves them out.
 
 ## The web UI
@@ -158,6 +168,50 @@ and stops if any test fails; `--skip-tests` leaves them out.
 The web UI's pages are in `src/webui/assets/`. They are compiled into the
 kernel through `src/webui/webui_assets.c`, which the Makefile regenerates
 with `tools/gen_webui_assets.py` whenever an asset changes.
+
+`tools/webui_dev_server.py` serves the pages on the PC with mock `/api/*`
+answers, so the whole web UI can be tried without a Pi. The file browser
+shows a real folder (`--root`, the repository by default), and can change
+it. The browser reloads when an asset changes.
+
+```
+python3 tools/webui_dev_server.py --root /tmp/card      # http://localhost:8000/
+```
+
+## The BMAmiga Updater
+
+The updater ([UPDATER.md](UPDATER.md)) is configured by `updater.cfg` in the
+top folder:
+
+| `updater` | What is built |
+| --- | --- |
+| `on` | The updater and the web UI's Update page. |
+| `kernel_only` | The updater only, with no Update page: an update is a release zip copied to the card as `bmamiga-update.zip`. |
+| `off` | No updater: `src/update/` is left out, `bmamiga-update.zip` is ignored, there is no Update page, the SD card gets no `bmamiga-manifest.txt`, and the updater's tests and release check are skipped. No `updater.cfg` is the same. |
+
+`repo` is the GitHub repository whose releases are official. The Update page
+lists and trusts its releases, and `make_all.sh` runs
+`tools/update/gen_update_manifest.py sync`, which adds newly published
+releases to `release/manifest_history.txt` and `release/release_digests.txt`;
+commit those. Leave `repo` empty to never contact GitHub. A fork with its own
+releases sets `repo` to its repository, empties `release/release_digests.txt`
+and runs `gen_update_manifest.py seed`.
+
+`build_sdcard.sh` writes `bmamiga-manifest.txt` (this version's files and
+every earlier release's) into `build/sdcard`, so release zips carry it. See
+[tools/update/GEN_UPDATE_MANIFEST.md](../tools/update/GEN_UPDATE_MANIFEST.md).
+
+To try an update before a release:
+
+```
+./build_test_update.sh [version]
+```
+
+turns `build/sdcard` into `build/bmamiga-update.zip`, labelled one version
+above `VERSION` (the same version is a repair, a lower one a downgrade). Put
+it in the top folder of a card running a build with the updater, by hand or
+with the web UI's Update page (which warns that it isn't an official
+release), and boot.
 
 ## Layout
 
@@ -168,6 +222,7 @@ with `tools/gen_webui_assets.py` whenever an asset changes.
 | `src/network_time_sync.*`    | Clock from the network (from BMC64)         |
 | `src/webui/`                 | Web UI server, file manager and pages (from BMC64) |
 | `src/sdcard/`                | SD card helpers used by the web UI (from BMC64) |
+| `src/update/`                | The BMAmiga Updater (from BMC64, through BMA800XL) |
 | `src/options.*`              | `cmdline.txt` options                       |
 | `src/host.h`                 | Interface between kernel and emulator       |
 | `src/port/platform.c`        | The libretro frontend Amiberry's core talks to: video, sound, input, timing, the main loop |
@@ -175,6 +230,8 @@ with `tools/gen_webui_assets.py` whenever an asset changes.
 | `src/port/keys.c`            | USB keys to libretro keys (Amiberry's PC layout) |
 | `src/port/clock.c`           | Amiberry's clock, following the frames shown when locked to the display |
 | `src/port/menu.c`, `osd.c`   | The menu and its on-screen display          |
+| `src/port/profiles.c`, `media.c` | Profiles; the drives and what is in them |
+| `src/port/screen_capture.c`, `webjob.c` | Screen captures; what the web UI asks of the Amiga |
 | `src/port/fswrap.c`          | `stat()` of the SD card's root, which FatFs can't do (`--wrap=stat`) |
 | `src/port/circle/`           | What Amiberry needs on Circle: threads, POSIX functions, thread-local storage, headers (see its README) |
 | `src/pi45/`                  | The Pi 5's power button and fan            |
@@ -190,5 +247,8 @@ with `tools/gen_webui_assets.py` whenever an asset changes.
 | `src/kms/pi5/`               | Pi 5 direct display driver and PHY          |
 | `tools/hostsim`              | PC test harness                             |
 | `tools/picore`               | Builds Amiberry's core for the Pi alone and checks its link |
+| `tools/update`               | The updater's release tools and PC tests    |
+| `tools/webui_dev_server.py`  | The web UI on the PC, with a mock API       |
+| `release/`                   | The updater's history of every release's files |
 | `tools/pi4scaler`            | PC test of the Pi 4/5 ARM scaling and CRT rendering |
 | `tools/pi4kms`               | PC test of the Pi 4 display driver's calculations |

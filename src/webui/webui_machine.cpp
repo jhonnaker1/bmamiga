@@ -34,6 +34,11 @@
 
 #include <stdio.h>
 
+// The disk images each kind of drive takes (src/port/media.c).
+extern "C" const char *const bmamiga_floppy_exts[];
+extern "C" const char *const bmamiga_hard_exts[];
+extern "C" const char *const bmamiga_cd_exts[];
+
 // The machine running (src/port/platform.c).
 extern "C" const char *bmamiga_machine_description(void);
 
@@ -47,8 +52,22 @@ const char *const kRunTypes[] = {
 };
 
 const WebUiMachine kMachine = {
-    "/bmamiga.cfg", kRunTypes,
+    "/bmamiga.cfg", kRunTypes, bmamiga_floppy_exts, bmamiga_hard_exts,
+    bmamiga_cd_exts,
 };
+
+// The types as the inside of a JSON list. FALSE if they don't fit.
+boolean TypesJson(const char *const *types, char *out, unsigned size) {
+  unsigned used = 0;
+  for (const char *const *type = types; *type != 0; type++) {
+    int n = snprintf(out + used, size - used, "%s\"%s\"", used == 0 ? "" : ",",
+                     *type);
+    if (n < 0 || (unsigned) n >= size - used) return FALSE;
+    used += (unsigned) n;
+  }
+  out[used] = '\0';
+  return TRUE;
+}
 
 char Lower(char c) {
   return (c >= 'A' && c <= 'Z') ? (char) (c - 'A' + 'a') : c;
@@ -77,18 +96,20 @@ boolean WebUiMachineCanRun(const char *ext) {
 
 int WebUiMachineCapsJson(char *out, unsigned size) {
   char run[128];
-  unsigned used = 0;
-  for (const char *const *type = kMachine.run_types; *type != 0; type++) {
-    int n = snprintf(run + used, sizeof(run) - used, "%s\"%s\"",
-                     used == 0 ? "" : ",", *type);
-    if (n < 0 || (unsigned) n >= sizeof(run) - used) return -1;
-    used += (unsigned) n;
+  char floppy[64];
+  char hard[64];
+  char cd[64];
+  if (!TypesJson(kMachine.run_types, run, sizeof(run)) ||
+      !TypesJson(kMachine.floppy_types, floppy, sizeof(floppy)) ||
+      !TypesJson(kMachine.hard_types, hard, sizeof(hard)) ||
+      !TypesJson(kMachine.cd_types, cd, sizeof(cd))) {
+    return -1;
   }
-  run[used] = '\0';
 
   int length = snprintf(out, size,
-                        "{\"settings\":\"%s\",\"run\":[%s]}",
-                        kMachine.settings, run);
+                        "{\"settings\":\"%s\",\"run\":[%s],"
+                        "\"disk\":{\"floppy\":[%s],\"hd\":[%s],\"cd\":[%s]}}",
+                        kMachine.settings, run, floppy, hard, cd);
   if (length < 0 || (unsigned) length >= size) return -1;
   return length;
 }

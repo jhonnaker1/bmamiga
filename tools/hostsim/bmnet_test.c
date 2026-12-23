@@ -40,6 +40,18 @@ int bma_usleep(useconds_t us)
 	return usleep(us);
 }
 
+/* Nor is anything told that a socket changed: select() looks again. */
+int bma_threads_wait(const void *event, double seconds)
+{
+	(void) event; (void) seconds;
+	return 0;
+}
+
+void bma_object_notify(const void *condition, int all)
+{
+	(void) condition; (void) all;
+}
+
 static int failures;
 
 #define CHECK(cond, what) do { \
@@ -440,8 +452,30 @@ int main(void)
 		t0 = host_time();
 		CHECK(bmnet_select(fds[0] + 1, &set, NULL, NULL, &tv) == 0 && host_time() - t0 >= 0.18,
 		      "select() waits its timeout when nothing comes");
+		{
+			struct pollfd p[3] = {{fds[0], POLLIN, 0}, {-1, POLLIN, 7}, {fds[1], POLLOUT, 0}};
+			struct timeval in = {3, 500000}, out = {9, 9};
+			socklen_t len = sizeof out;
+			t0 = host_time();
+			CHECK(bmnet_poll(p, 2, 200) == 0 && p[0].revents == 0 && p[1].revents == 0
+			      && host_time() - t0 >= 0.18, "poll() waits its timeout; it passes over -1");
+			CHECK(bmnet_poll(p, 3, -1) == 1 && p[2].revents == POLLOUT, "poll(): room to write");
+			bmnet_getsockopt(fds[0], SOL_SOCKET, SO_RCVTIMEO, &out, &len);
+			CHECK(out.tv_sec == 0 && out.tv_usec == 0, "SO_RCVTIMEO starts as none");
+			bmnet_setsockopt(fds[0], SOL_SOCKET, SO_RCVTIMEO, &in, sizeof in);
+			bmnet_getsockopt(fds[0], SOL_SOCKET, SO_RCVTIMEO, &out, &len);
+			CHECK(out.tv_sec == 3 && out.tv_usec == 500000, "and is read back as set");
+			len = sizeof out;
+			bmnet_getsockopt(fds[0], SOL_SOCKET, SO_SNDTIMEO, &out, &len);
+			CHECK(out.tv_sec == 0 && out.tv_usec == 0, "SO_SNDTIMEO apart from it");
+			bmnet_close(fds[1]);
+			CHECK(bmnet_poll(p, 1, -1) == 1 && p[0].revents == POLLIN, "poll(): the end of file");
+			p[0].events = POLLOUT;
+			CHECK(bmnet_poll(p, 1, -1) == 1, "and a wait for room to write to it ends");
+			p[0].fd = fds[1];
+			CHECK(bmnet_poll(p, 1, -1) == 1 && p[0].revents == POLLNVAL, "poll(): a closed descriptor");
+		}
 		bmnet_close(fds[0]);
-		bmnet_close(fds[1]);
 	}
 	{
 		/* bsdsocket.library asks F_GETFL whether to wait itself: a new

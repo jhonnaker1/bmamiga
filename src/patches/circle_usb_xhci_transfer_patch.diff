@@ -1,0 +1,23 @@
+diff --git a/lib/usb/xhciendpoint.cpp b/lib/usb/xhciendpoint.cpp
+index a845481ec..e012c0bc3 100644
+--- a/lib/usb/xhciendpoint.cpp
++++ b/lib/usb/xhciendpoint.cpp
+@@ -143,6 +143,9 @@ CXHCIEndpoint::CXHCIEndpoint (CXHCIUSBDevice *pDevice, const TUSBEndpointDescrip
+ 
+ 	if (!XHCI_CMD_SUCCESS (nResult))
+ 	{
++		CLogger::Get ()->Write (From, LogWarning, "Cannot configure endpoint 0x%X (%d)",
++					(unsigned) m_uchEndpointAddress, nResult);
++
+ 		m_bValid = FALSE;
+ 
+ 		return;
+@@ -215,6 +218,8 @@ boolean CXHCIEndpoint::Transfer (CUSBRequest *pURB, unsigned nTimeoutMs)
+ 
+ 	if (!TransferAsync (pURB, nTimeoutMs))
+ 	{
++		m_bTransferCompleted = TRUE;	// nothing pending: else the next transfer and
++						// the destructor assert (e.g. a removed device)
+ 		return FALSE;
+ 	}
+ 

@@ -5,7 +5,8 @@
 | Document | What it covers |
 |---|---|
 | [INSTALLATION.md](INSTALLATION.md) | What you need, preparing the SD card, first start |
-| [USER_GUIDE.md](USER_GUIDE.md) | The menu, floppy disks, the keyboard, mouse and joystick, display and timing, networking and the web UI, all `cmdline.txt` options, logging, troubleshooting |
+| [USER_GUIDE.md](USER_GUIDE.md) | The menu, floppy disks, the keyboard, mouse and joystick, display and timing, networking and the web UI, profiles, screen captures, all `cmdline.txt` options, logging, troubleshooting |
+| [UPDATER.md](UPDATER.md) | Installing a new release with BMAmiga itself |
 | [ROMS.txt](ROMS.txt) | The Kickstart ROMs BMAmiga looks for |
 | [PI4.md](PI4.md) | The Raspberry Pi 4 B and Pi 400 |
 | [PI5.md](PI5.md) | The Raspberry Pi 5, Pi 500 and Pi 500+ |

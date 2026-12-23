@@ -40,10 +40,26 @@ TOOLCHAIN := $(abspath $(dir $(shell command -v $(PREFIX64)gcc))/..)
 OBJS = src/main.o src/kernel.o src/logging.o src/options.o \
        src/port/platform.o src/port/keys.o src/port/menu.o src/port/osd.o \
        src/port/fswrap.o \
+       src/port/media.o src/port/profiles.o src/port/webjob.o \
+       src/port/screen_capture.o \
        src/network.o src/network_time_sync.o \
        src/webui/webui.o src/webui/webui_http.o src/webui/webui_fs.o \
-       src/webui/webui_machine.o src/webui/webui_assets.o \
+       src/webui/webui_machine.o src/webui/webui_jobs.o \
+       src/webui/webui_assets.o \
        src/sdcard/sd_fs_fatfs.o src/sdcard/sd_fs_file.o
+
+# The updater (src/update/, with zlib, which circle.mk builds) is built in
+# when updater.cfg says updater = on or kernel_only; otherwise a stub whose
+# two entry points do nothing (see docs/BUILDING.md).
+UPDATER_KERNEL := $(shell python3 tools/update/updater_cfg.py kernel 2>/dev/null)
+UPDATER_OBJS = src/update/update_boot.o src/update/update_view.o src/update/update_host.o \
+               src/update/update_apply.o src/update/update_plan.o src/update/update_manifest.o \
+               src/update/update_zip.o src/update/update_hash.o
+ifeq ($(UPDATER_KERNEL),yes)
+OBJS += $(UPDATER_OBJS)
+else
+OBJS += src/update/update_stub.o
+endif
 
 # Display and sound: Circle's framebuffer and HDMI sound drivers (src/av/,
 # see docs/PI4.md and docs/PI5.md), and the 3D GPU's CRT effect.
@@ -82,11 +98,19 @@ CPPFLAGS += $(VERSION_DEFINES)
 # The port's C files talk to Amiberry through libretro.h, and the menu uses
 # Amiberry's on-screen keyboard font (osdep/imgui_osk_font.h).
 src/port/%.o src/port/%.d: CFLAGS += -I src/port -I $(AMIBERRY)/libretro \
-	-I $(AMIBERRY)/libretro/libretro-common/include -I $(AMIBERRY)/src -std=gnu11
+	-I $(AMIBERRY)/libretro/libretro-common/include -I $(AMIBERRY)/src \
+	-I third_party/zlib -std=gnu11
 
-# The web UI's pages are compiled in. Regenerate them when they change.
+src/update/update_zip.o src/update/update_zip.d: CFLAGS += -I third_party/zlib
+# The updater's screen has the menu's font.
+src/update/update_host.o src/update/update_host.d: CFLAGS += -I $(AMIBERRY)/src
+
+# The web UI's pages are compiled in. Regenerate them when they change, or
+# when the Update page's settings (updater.cfg) or its list of official
+# releases (release/release_digests.txt) do.
 WEBUI_ASSETS = $(shell find src/webui/assets -type f)
-src/webui/webui_assets.c: $(WEBUI_ASSETS) tools/gen_webui_assets.py
+src/webui/webui_assets.c: $(WEBUI_ASSETS) tools/gen_webui_assets.py \
+                          release/release_digests.txt $(wildcard updater.cfg)
 	@echo "  GEN   $@"
 	@python3 tools/gen_webui_assets.py
 
@@ -114,7 +138,7 @@ EXTRACLEAN += $(OBJS) src/*.o src/port/*.d src/*.d src/webui/*.d src/sdcard/*.d 
               src/av/*.o src/av/*.d src/kms/common/*.o src/kms/common/*.d \
               src/kms/pi4/*.o src/kms/pi4/*.d \
               src/kms/pi5/*.o src/kms/pi5/*.d src/v3d/*.o src/v3d/*.d \
-              src/pi45/*.o src/pi45/*.d
+              src/pi45/*.o src/pi45/*.d src/update/*.o src/update/*.d
 .PHONY: distclean
 
 distclean: clean

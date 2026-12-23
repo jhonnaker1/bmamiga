@@ -54,7 +54,7 @@ BMA_INPUT_DEVICES := -DMAX_INPUT_DEVICES=8
 # SIGSEGV), in the heap, which circle_jit_exec_patch.diff lets hold code.
 CIRCLE_AMIBERRY_FLAGS := -Dclock_gettime=bma_clock_gettime -Dclock_gettime_nsec_np=bma_clock_gettime_nsec_np \
 	-Dnanosleep=bma_nanosleep -Dusleep=bma_usleep \
-	$(CIRCLE_CXX_INCLUDES) $(CIRCLE_TARGET) -DBMAMIGA_BMNET=3 -DBMAMIGA_JIT=1 $(CIRCLE_FORCED) \
+	$(CIRCLE_CXX_INCLUDES) $(CIRCLE_TARGET) -DBMAMIGA_BMNET=4 -DBMAMIGA_JIT=1 $(CIRCLE_FORCED) \
 	$(BMA_INPUT_DEVICES)
 
 CIRCLE_AMIBERRY_LIB := $(CIRCLE_BUILD)/libamiberry.a

@@ -36,7 +36,9 @@ the "frontend" it talks to, on top of the kernel services in `src/host.h`:
   keys), the mouse, and gamepads or GPIO joysticks as the joystick.
 - F12 opens BMAmiga's menu: floppy drives DF0: to DF3:, the model (Amiga
   500, 500+, 600, 1200, 4000, CD32, CDTV), warp (also F11), resets, video,
-  sound, network.
+  sound, network, and profiles: more than one Amiga on a card. Shift+F12
+  takes a screen capture.
+- BMAmiga installs its own [updates](docs/UPDATER.md) from a release zip.
 
 ## ROMs
 

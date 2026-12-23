@@ -15,7 +15,7 @@ resets, video, sound, network.
 
   F12               Menu                F11      Warp (as fast as it can)
   Windows keys      Left, right Amiga   Page Down  Help
-  (or Insert, Home)
+  (or Insert, Home)                     Shift+F12  Screen capture
 
 The mouse is the Amiga's mouse (port 1). A gamepad or GPIO joystick is
 the joystick (port 2): stick or D-pad to move, A to fire, Home (or
@@ -35,6 +35,9 @@ this card and start floppy images.
 Licences: BMAmiga is under the GPL version 3 (LICENSE.txt); the licenses
 folder has the notices for other projects' code it includes, and the
 firmware folder the Raspberry Pi and Wi-Fi firmware's licences.
+
+To update BMAmiga, copy a new release's zip here as bmamiga-update.zip and
+start BMAmiga, or use the web UI's Update page.
 
 Options are in cmdline.txt; see docs/USER_GUIDE.md in BMAmiga's source for
 all of them.

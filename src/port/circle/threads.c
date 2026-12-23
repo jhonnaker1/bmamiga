@@ -18,9 +18,11 @@
  * (it renames Amiberry's pthread calls to bma_pthread_*, see its
  * Makefile). Mutexes are recursive, as SDL's are.
  *
- * A thread that waits with nothing else able to go on: a timed wait times
- * out at once and a sleep returns (the time is the emulator's to spend);
- * an untimed one is a deadlock, which is logged and returns.
+ * When none can go on, but one waits for a time (a sleep, a timed wait),
+ * the Pi waits for the first such time to come. Only a timed wait of the
+ * emulation's own thread doesn't: it times out at once (the time is the
+ * emulator's to spend). With no time to wait for, it is a deadlock, which
+ * is logged, and the wait returns.
  *
  * The threads share one thread-local storage block (as the libretro core
  * and its emulation coroutine do on the desktop); circle/tls.c sets it up.
@@ -41,6 +43,7 @@
 #include "libco.h"
 
 int bma_clock_gettime(clockid_t id, struct timespec *ts);   /* clock.c */
+void host_sleep_us(unsigned us);                            /* host.h */
 
 #define MAX_THREADS 64
 #define THREAD_STACK (256 * 1024)
@@ -157,8 +160,30 @@ static int switch_away(int self)
 	return r;
 }
 
+/* No thread can go on: sleeps until the first that waits for a time may, a
+   millisecond at most. Returns 0 if none does. Amiberry's bsdsocket.library
+   joins a thread that sleeps, for one: returning from that join early would
+   free what the thread still uses. */
+static int sleep_until_next(void)
+{
+	double first = 0.0, left;
+	int i;
+	for (i = 0; i < MAX_THREADS; i++) {
+		struct thread *t = &threads[i];
+		if (t->used && !t->finished && t->deadline > 0.0
+		    && (first == 0.0 || t->deadline < first))
+			first = t->deadline;
+	}
+	if (first == 0.0)
+		return 0;
+	left = first - now_seconds();
+	if (left > 0.0)
+		host_sleep_us(left > 0.001 ? 1000 : (unsigned) (left * 1e6) + 1);
+	return 1;
+}
+
 /* Waits until READY says SELF can go on, or DEADLINE (0 none). Returns 0,
-   or ETIMEDOUT. */
+   ETIMEDOUT or EDEADLK. */
 static int wait_for(int self, ready_fn ready, double deadline)
 {
 	struct thread *t = &threads[self];
@@ -174,8 +199,10 @@ static int wait_for(int self, ready_fn ready, double deadline)
 		}
 		if (!switch_away(self)) {
 			/* Nothing else can run. */
-			if (deadline > 0.0) {
+			if (deadline > 0.0 && !t->own) {
 				r = ETIMEDOUT;
+			} else if (sleep_until_next()) {
+				continue;
 			} else {
 				static int said;
 				if (!said++)
@@ -197,6 +224,8 @@ void bma_threads_yield(void)
 	switch_away(current_index());
 }
 
+static int sleep_until_next(void);
+
 static void thread_entry(void)
 {
 	int self = current_index();
@@ -204,7 +233,7 @@ static void thread_entry(void)
 	t->result = t->start(t->arg);
 	t->finished = 1;
 	for (;;) {
-		if (!switch_away(self)) {
+		if (!switch_away(self) && !sleep_until_next()) {
 			fprintf(stderr, "BMAmiga: a thread ended with no other to run\n");
 			abort();
 		}
@@ -531,5 +560,19 @@ int bma_threads_sleep(double seconds)
 		bma_threads_yield();
 	else
 		wait_for(self, never, now_seconds() + seconds);
+	return 1;
+}
+
+/* Waits until EVENT is notified (bma_object_notify()), or SECONDS, as
+   bmnet's select() and poll() do. Returns 0, having waited for nothing, for
+   the emulation's own thread, as bma_threads_sleep() does. */
+int bma_threads_wait(const void *event, double seconds)
+{
+	int self = current_index();
+	if (!threads[self].own)
+		return 0;
+	threads[self].wait_object = event;
+	threads[self].wait_generation = find(event, 1)->generation;
+	wait_for(self, notified, now_seconds() + seconds);
 	return 1;
 }

@@ -20,6 +20,10 @@ be switched off at any time.
 | `roms/`          | The Kickstart ROMs: you supply them (see Kickstart ROMs)    |
 | `disks/`         | For your floppy, hard disk and CD images (any folder works) |
 | `saves/`         | What Amiberry saves                                         |
+| `profiles/`      | Your profiles, if you make any (see Profiles)               |
+| `screencaptures/` | Your screen captures (see Screen captures)                 |
+| `bmamiga-manifest.txt` | What each release's files are, for the updater (see [UPDATER.md](UPDATER.md)) |
+| `backup/`        | What the updater replaced                                   |
 | `firmware/`      | Wi-Fi firmware                                              |
 
 Amiberry writes the Amiga's changes to a floppy straight into its image,
@@ -51,6 +55,7 @@ item. In a list, typing a letter jumps to the next item starting with it.
 |----------------|--------------|
 | Floppy Drives  | Insert a floppy image in DF0: to DF3:, or eject one (see Floppy disks) |
 | Hard Drives and CD | Hard disk images or folders as DH0: to DH3:, and a CD image (see Hard drives and CD) |
+| Profiles       | More than one Amiga on the card, to switch between (see Profiles) |
 | Model          | Amiga 500 (Kickstart 1.3 or 1.2), 500+, 600, 1200 (2 MB, or with 8 MB Fast RAM), 4000/030, 4000/040, CD32, CDTV. Takes effect after a reboot |
 | Amiga Setup    | The Kickstart, CPU, CPU speed, chipset, chip, slow and fast RAM, sound filter and stereo separation, over the model's own (see Amiga Setup) |
 | Warp (F11)     | Run as fast as the Pi can, for loading and long waits; F11 turns it on and off |
@@ -171,6 +176,32 @@ card has more. A wrong name or value is ignored (with
 Amiberry's native code interface (`native_code`, its `uaenative.library`)
 is on: AmiKit's own tools need it. `native_code=false` turns it off.
 
+## Profiles
+
+A profile is an Amiga of its own: its model, everything under *Amiga
+Setup*, its `bmamiga.uae` and the disks in its drives. One can be an A500
+for games and another an A1200 with a big hard drive. Video, sound,
+network and the other settings are the same in all of them. The one you
+start with is **Main**.
+
+In the menu's *Profiles*:
+
+- **New from the Settings Now** makes a profile with the settings and disks
+  the Amiga has at that moment. The Amiga goes on running, as the new
+  profile: what you change from then on is the new one's, and the one
+  before stays as it was.
+- **Switch to** reboots BMAmiga as another profile, which it also starts as
+  from then on.
+- **Rename This Profile** and **Delete a Profile**. Main and the running
+  profile can't be deleted. Deleting one keeps its disk images.
+
+A profile's disks aren't copied: two profiles with the same hard disk image
+share it.
+
+Main's settings are in the card's `bmamiga.cfg` and `bmamiga.uae`, and each
+other profile's in its folder in `profiles`, with its name in
+`profile.txt`. The web UI has a Profiles page that does the same.
+
 ## Floppy disks
 
 *Floppy Drives* shows the four drives. Choose one to insert a disk: the
@@ -190,7 +221,9 @@ the data. Some copy-protected games need *Real*. It is `floppy_speed` in
 `bmamiga.cfg`, and changes at once.
 
 From the web UI, clicking a floppy image puts it in DF0: and resets the
-Amiga, to start a game or a boot disk from a browser.
+Amiga, to start a game or a boot disk from a browser. To change a disk
+without a reset, choose *Insert in DF0:* (to DF3:) in the image's
+*Actions*; the dashboard's Disks card ejects them.
 
 ## Hard drives and CD
 
@@ -256,6 +289,8 @@ mounted when BMAmiga starts.
 
 From the web UI, clicking a hard disk image starts the Amiga from it as
 DH0:, and clicking a CD image starts it with that disc in the CD drive.
+An image's *Actions* can also add it as the next free hard drive, or put it
+in the CD drive.
 
 ## USB sticks
 
@@ -288,8 +323,18 @@ USB keyboards work as an Amiga keyboard, with Amiberry's usual PC layout:
 | F1 to F10                | F1 to F10                                 |
 | F11                      | BMAmiga: Warp on and off                  |
 | F12                      | BMAmiga: the menu                         |
+| Shift+F12                | BMAmiga: a screen capture                 |
 
 Ctrl with both Amiga keys resets the Amiga, as on the real one.
+
+## Screen captures
+
+**Shift+F12** saves the Amiga's picture as a PNG file in `screencaptures`,
+numbered, with the model's name: `000001-a1200.png`. It is the picture as
+the Amiga draws it, without the CRT effect or smooth scaling, so an RTG
+screen is captured in its own size. The web UI's dashboard takes them too
+(**Take Screen Capture**), and its Screen Captures page shows, downloads
+and deletes them. The menu can't be captured.
 
 ## Mouse and joystick
 
@@ -361,13 +406,23 @@ The web UI has:
   the Amiga, **Reboot** BMAmiga, **Shut Down** (the Pi halts; switch it
   off, then on again to restart; a Pi 400 switches itself off, and its
   power key starts it again), and **Disable Web UI** until the next reboot.
+  **Take Screen Capture** saves the Amiga's picture. The **Disks** card
+  shows what is in each drive, and ejects it; taking out a hard drive hard
+  resets the Amiga.
 - **Files**: browse the SD card; upload (or drag and drop) files into a
   folder, download, rename, delete, and create folders. Clicking a floppy,
   hard disk or CD image **starts it**: it goes in DF0:, DH0: or the CD
-  drive, and the Amiga is reset.
+  drive, and the Amiga is reset. Its *Actions* menu also puts it in a drive
+  as the Amiga runs (adding a hard drive hard resets it).
   `cmdline.txt`, `config.txt`, `bmamiga.cfg` and `wpa_supplicant.conf` can
   be **edited** in the browser; changes take effect after a reboot, and
   the previous version is kept as `.bak`.
+- **Screen Captures**: your captures as a list or a gallery, to look at,
+  download or delete.
+- **Profiles**: a card for each profile, with what it sets up. Make, switch
+  to, rename, edit or delete one (see Profiles).
+- **Update**: installs a BMAmiga release zip that you downloaded (see
+  [UPDATER.md](UPDATER.md)).
 
 Uploads can't overwrite `cmdline.txt`, `config.txt` or `wpa_supplicant.conf`
 (edit them instead), or anything in `firmware`. Everything else, including

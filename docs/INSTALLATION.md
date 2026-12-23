@@ -109,6 +109,13 @@ networks in range and asks for the password. See
 
 ## Upgrading
 
+A BMAmiga with the updater (later than 0.6.2) installs a release zip itself,
+from the web UI's Update page or copied to the card as
+`bmamiga-update.zip`. It asks before it replaces anything, keeps the files
+you changed and backs up the rest: see [UPDATER.md](UPDATER.md).
+
+From an earlier version, or by hand:
+
 Copy the new release's files over the old ones, except for files you have
 changed: `config.txt` and `cmdline.txt` if you edited them. Your settings
 (`bmamiga.cfg`, `wpa_supplicant.conf`), Kickstarts and floppy images are

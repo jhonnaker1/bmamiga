@@ -27,6 +27,7 @@
 #include "network.h"
 #include "network_time_sync.h"
 #include "pi45/board.h"
+#include "update/update.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -267,6 +268,11 @@ bool CKernel::Initialize(void) {
     return false;
   }
   CGlueStdioInit(mConsole);
+  mLog.Flush();
+
+  // Finish an update that was interrupted (and reboot into it), and note
+  // whether /bmamiga-update.zip is waiting (src/update/).
+  update_boot_check();
   mLog.Flush();
 
   // Before USB, as BMC64 does: the Pi 3's Ethernet is a USB device and

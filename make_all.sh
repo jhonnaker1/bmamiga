@@ -137,6 +137,18 @@ fi
 
 source "$SRC_DIR/get_gnu_toolchain.sh"
 
+# Record any newly published release in the updater's history, so it is
+# committed before the next release is built (see
+# tools/update/GEN_UPDATE_MANIFEST.md). Skipped on GitHub's release build,
+# which must use exactly the committed history. Without a network the build
+# goes on.
+if [ -z "${GITHUB_ACTIONS:-}" ] &&
+   [ "$(python3 "$SRC_DIR/tools/update/updater_cfg.py" kernel)" = "yes" ] &&
+   ! python3 "$SRC_DIR/tools/update/gen_update_manifest.py" sync
+then
+    echo "WARNING: the updater's release history could not be brought up to date (no network?)." >&2
+fi
+
 # On macOS, circle-stdlib's configure needs a newer bash and GNU getopt
 # than the system's: brew install bash gnu-getopt
 if [ "$(uname -s)" = "Darwin" ]

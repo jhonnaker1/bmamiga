@@ -15,9 +15,10 @@
  *               socket turns writable when it is done, as SLiRP's
  *               non-blocking connect() expects
  *
- * select() waits as long as it is asked to (bsdsocket.library's
- * WaitSelect() needs that), letting the emulator run meanwhile, 10 ms at a
- * time. Names are looked up with the network's DNS server (host.h's
+ * select() and poll() wait as long as they are asked to (bsdsocket.library's
+ * WaitSelect() needs that), letting the emulator run meanwhile: what
+ * happens on 127.0.0.1 (and pipes, which stop such a wait) ends the wait at
+ * once, the kernel's sockets are looked at every 10 ms. Names are looked up with the network's DNS server (host.h's
  * host_dns_server()), for bsdsocket.library's gethostbyname(). All on the emulator's core, on its threads
  * (src/port/circle/threads.c), but for the background connects, which only
  * fill in their own job.
@@ -42,6 +43,9 @@
 #include "../host.h"
 
 int bma_usleep(useconds_t us);   /* clock.c: lets the other threads run */
+/* circle/threads.c: */
+int bma_threads_wait(const void *event, double seconds);
+void bma_object_notify(const void *condition, int all);
 
 #define RING_SIZE   (64 * 1024)   /* a 127.0.0.1 TCP socket's buffer */
 #define MAX_QUEUED  32            /* datagrams waiting on a UDP socket */
@@ -102,12 +106,29 @@ struct bsock {
 	   wait either way, but bsdsocket.library waits for a blocking socket
 	   itself (bsdthr_blockingstuff()) when F_GETFL says it is one */
 	int nonblock;
+	struct timeval rcvtimeo, sndtimeo;   /* SO_RCVTIMEO, SO_SNDTIMEO: for the same reason */
 };
 
 static struct bsock socks[BMNET_MAX];
 static uint16_t next_port = 49152;
 
 /* ---- Helpers --------------------------------------------------------------- */
+
+/* What select() and poll() wait for: something happened to a socket here,
+   and they look again. */
+static char event;
+
+static void changed(void)
+{
+	bma_object_notify(&event, 1);
+}
+
+/* Until changed(), or US microseconds. */
+static void wait_change(useconds_t us)
+{
+	if (!bma_threads_wait(&event, us / 1e6))
+		bma_usleep(us);   /* the emulation's own thread */
+}
 
 static struct bsock *get(int fd)
 {
@@ -457,6 +478,7 @@ static int connect_loopback(struct bsock *s, uint32_t ip, uint16_t port)
 		socks[j].rport = s->lport;
 		socks[j].peer = (int) (s - socks);
 		l->pending[l->npending++] = j;
+		changed();
 		return 0;
 	}
 	s->state = S_FAILED;
@@ -529,6 +551,7 @@ static ssize_t stream_send(struct bsock *s, const void *buf, size_t len)
 		if (s->peer < 0 || s->peer_gone)
 			return fail(EPIPE);
 		n = ring_put(&socks[s->peer], buf, len);
+		changed();
 		return n > 0 ? (ssize_t) n : fail(EAGAIN);
 	}
 	sent = host_tcp_send(s->tcp, buf, (unsigned) len);
@@ -559,8 +582,11 @@ static ssize_t stream_recv(struct bsock *s, void *buf, size_t len, int peek)
 		} else {
 			n = ring_get(s, buf, len);
 		}
-		if (n > 0)
+		if (n > 0) {
+			if (!peek)
+				changed();       /* room for the other end */
 			return (ssize_t) n;
+		}
 		return s->peer_gone || s->peer < 0 ? 0 : fail(EAGAIN);
 	}
 	r = tcp_fill(s);
@@ -605,6 +631,7 @@ static ssize_t loopback_sendto(struct bsock *s, const void *buf, size_t len, uin
 			d->dq_head = g;
 		d->dq_tail = g;
 		d->dq_count++;
+		changed();
 		return (ssize_t) len;
 	}
 	return (ssize_t) len;              /* nobody there: lost, as UDP is */
@@ -767,6 +794,7 @@ int bmnet_shutdown(int fd, int how)
 		return fail(EBADF);
 	if (s->lo && s->peer >= 0 && (how == SHUT_WR || how == SHUT_RDWR))
 		socks[s->peer].peer_gone = 1;   /* the other end reads to its end */
+	changed();
 	return 0;
 }
 
@@ -779,6 +807,7 @@ int bmnet_close(int fd)
 	s = get(fd);
 	if (s == NULL)
 		return fail(EBADF);
+	changed();
 	if (s->lo && s->peer >= 0) {
 		socks[s->peer].peer_gone = 1;
 		socks[s->peer].peer = -1;
@@ -836,23 +865,43 @@ static int writable(struct bsock *s)
 {
 	if (s->type == SOCK_DGRAM)
 		return 1;
-	if (s->state == S_FAILED)
+	/* Failed or closed: a send doesn't wait, it says so. */
+	if (s->state == S_FAILED || s->state == S_CLOSED)
 		return 1;
 	if (s->state != S_CONNECTED)
 		return 0;
 	if (s->lo)
-		return s->peer >= 0 && !s->peer_gone && socks[s->peer].ring_len < RING_SIZE;
+		return s->peer < 0 || s->peer_gone || socks[s->peer].ring_len < RING_SIZE;
 	return 1;
 }
 
+/* Waits for a change, or 10 ms, but not past UNTIL (0: for ever). FALSE if
+   that has come. */
+static int wait_more(double until)
+{
+	double left = until > 0 ? until - host_time() : 1;
+	if (left <= 0)
+		return 0;
+	wait_change(left > 0.01 ? 10000 : (useconds_t) (left * 1e6) + 1);
+	return 1;
+}
+
+/* Only the words of the sets up to NFDS are there to read or write (see
+   bmnet.h). */
 int bmnet_select(int nfds, bmnet_fd_set *r, bmnet_fd_set *w, bmnet_fd_set *x,
                  struct timeval *timeout)
 {
 	bmnet_fd_set rr, ww;
 	int fd, count;
+	size_t size;
 	/* Until something is ready or the timeout is over (none: for ever),
-	   letting the emulator run meanwhile, 10 ms at a time. */
+	   letting the emulator run meanwhile. */
 	double until = timeout ? host_time() + timeout->tv_sec + timeout->tv_usec / 1e6 : 0;
+	if (nfds < 0)
+		return fail(EINVAL);
+	if (nfds > BMNET_FD_BASE + BMNET_MAX)
+		nfds = BMNET_FD_BASE + BMNET_MAX;
+	size = (size_t) (nfds + 31) / 32 * sizeof rr.bits[0];
 	for (;;) {
 		count = 0;
 		reap_jobs();
@@ -871,31 +920,65 @@ int bmnet_select(int nfds, bmnet_fd_set *r, bmnet_fd_set *w, bmnet_fd_set *x,
 				count++;
 			}
 		}
-		if (count > 0)
+		if (count > 0 || !wait_more(until))
 			break;
-		if (timeout) {
-			double left = until - host_time();
-			if (left <= 0)
-				break;
-			bma_usleep(left > 0.01 ? 10000 : (useconds_t) (left * 1e6) + 1);
-		} else {
-			bma_usleep(10000);
-		}
 	}
 	if (r)
-		*r = rr;
+		memcpy(r, &rr, size);
 	if (w)
-		*w = ww;
+		memcpy(w, &ww, size);
 	if (x)
-		memset(x, 0, sizeof *x);
+		memset(x, 0, size);
 	return count;
+}
+
+/* As select(); there is no urgent data (POLLPRI) here. */
+int bmnet_poll(struct pollfd *fds, nfds_t count, int ms)
+{
+	double until = ms >= 0 ? host_time() + ms / 1e3 : 0;
+	for (;;) {
+		int ready = 0;
+		nfds_t i;
+		reap_jobs();
+		for (i = 0; i < count; i++) {
+			struct bsock *s;
+			fds[i].revents = 0;
+			if (fds[i].fd < 0)
+				continue;
+			s = get(fds[i].fd);
+			if (s == NULL) {
+				fds[i].revents = POLLNVAL;
+			} else {
+				if ((fds[i].events & POLLIN) && readable(s))
+					fds[i].revents |= POLLIN;
+				if ((fds[i].events & POLLOUT) && writable(s))
+					fds[i].revents |= POLLOUT;
+				if (s->state == S_FAILED)
+					fds[i].revents |= POLLERR;
+			}
+			if (fds[i].revents)
+				ready++;
+		}
+		if (ready > 0 || !wait_more(until))
+			return ready;
+	}
 }
 
 /* ---- Options ---------------------------------------------------------------- */
 
 int bmnet_setsockopt(int fd, int level, int name, const void *value, socklen_t len)
 {
-	return get(fd) ? 0 : fail(EBADF);
+	struct bsock *s = get(fd);
+	if (s == NULL)
+		return fail(EBADF);
+	/* bsdsocket.library waits as long as these say (bsdsocket_blocking.h). */
+	if (level == SOL_SOCKET && value != NULL && len >= sizeof(struct timeval)) {
+		if (name == SO_RCVTIMEO)
+			memcpy(&s->rcvtimeo, value, sizeof s->rcvtimeo);
+		else if (name == SO_SNDTIMEO)
+			memcpy(&s->sndtimeo, value, sizeof s->sndtimeo);
+	}
+	return 0;
 }
 
 int bmnet_getsockopt(int fd, int level, int name, void *value, socklen_t *len)
@@ -914,7 +997,13 @@ int bmnet_getsockopt(int fd, int level, int name, void *value, socklen_t *len)
 		*len = sizeof(int);
 		return 0;
 	}
-	/* Anything else (SO_RCVTIMEO's struct timeval too): zero. */
+	if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO) && value && len
+	    && *len >= sizeof(struct timeval)) {
+		memcpy(value, name == SO_RCVTIMEO ? &s->rcvtimeo : &s->sndtimeo, sizeof(struct timeval));
+		*len = sizeof(struct timeval);
+		return 0;
+	}
+	/* Anything else: zero. */
 	if (value && len && *len > 0)
 		memset(value, 0, *len);
 	return 0;

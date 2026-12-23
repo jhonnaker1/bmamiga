@@ -35,6 +35,10 @@ struct WebUiMachine {
   const char *settings;
   // Lowercase extensions Autostart accepts, ending with a null.
   const char *const *run_types;
+  // Those of the disk images for each kind of drive ("floppy", "hd", "cd").
+  const char *const *floppy_types;
+  const char *const *hard_types;
+  const char *const *cd_types;
 };
 
 const WebUiMachine *WebUiMachineGet(void);

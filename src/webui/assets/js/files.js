@@ -35,6 +35,7 @@ import * as api from "./api.js";
 import { openEditor } from "./editor.js";
 import { toggleMenu } from "./menu.js";
 import { canRun } from "./machine.js";
+import { insertActions, loadDrivesInUse } from "./media.js";
 
 // current location (set by loadDir); "SD" is the card, "SD2" its second
 // partition (if it has one), "USB" to "USB3" the USB sticks plugged in
@@ -174,6 +175,9 @@ function rowActions(e, path) {
   if (!e.dir && isRunnable(e.name)) {
     items.push({ label: runVerb(e.name), run: () => runFile(path, e.name) });
   }
+  if (!e.dir) {
+    items.push(...insertActions(e, fbVol, path, showStatus));
+  }
   if (!e.dir && e.edit) {
     items.push({ label: "Edit…", run: () => editFile(path, e.name) });
   }
@@ -189,15 +193,14 @@ function rowActions(e, path) {
 }
 
 function actionsButton(e, path) {
-  const items = rowActions(e, path);
-  if (!items.length) return null;
+  if (!rowActions(e, path).length) return null;
   const b = document.createElement("button");
   b.className = "btn act-btn";
   b.textContent = "Actions ▾";
   b.title = "Actions for " + e.name;
   b.setAttribute("aria-haspopup", "menu");
   b.setAttribute("aria-expanded", "false");
-  b.addEventListener("click", () => toggleMenu(b, items));
+  b.addEventListener("click", () => toggleMenu(b, rowActions(e, path)));
   return b;
 }
 
@@ -219,6 +222,7 @@ export async function loadDir(path, vol = fbVol) {
   $("fb-status").className = "msg";
   $("fb-status").textContent = "Loading…";
   $("fb-rows").textContent = "";
+  await loadDrivesInUse().catch(() => {});   // for the Actions menus
 
   let data;
   try {
@@ -366,10 +370,12 @@ async function deleteEntry(path, name, isDir) {
 // A folder or file name is one path segment; the device checks the rest.
 const hasSlash = (name) => /[\/\\]/.test(name);
 
-function showError(text) {
-  $("fb-status").className = "msg err";
+function showStatus(text, isErr = false) {
+  $("fb-status").className = isErr ? "msg err" : "msg";
   $("fb-status").textContent = text;
 }
+
+const showError = (text) => showStatus(text, true);
 
 async function makeFolder() {
   const input = prompt("New folder name:");

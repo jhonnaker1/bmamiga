@@ -14,7 +14,7 @@ Amiberry includes code from other projects, which is in the kernels too: 7-Zip's
 
 ## zlib
 
-BMAmiga includes [zlib](https://zlib.net) 1.3.1 by Jean-loup Gailly and Mark Adler (a submodule, `third_party/zlib`), which Amiberry uses for compressed images, under the zlib license. See [`sdcard/licenses/zlib.txt`](../sdcard/licenses/zlib.txt).
+BMAmiga includes [zlib](https://zlib.net) 1.3.1 by Jean-loup Gailly and Mark Adler (a submodule, `third_party/zlib`), which Amiberry uses for compressed images, and BMAmiga for screen captures and release zips, under the zlib license. See [`sdcard/licenses/zlib.txt`](../sdcard/licenses/zlib.txt).
 
 ## BMCoco
 
@@ -22,7 +22,7 @@ BMAmiga is based on [BMCoco](https://github.com/jhonnaker1/bmcoco), the bare met
 
 ## BMA800XL
 
-BMCoco, and so BMAmiga, is a fork of [BMA800XL](https://github.com/aminch/bma800xl), the bare metal Atari 800XL emulator for the Raspberry Pi, under the GNU General Public License version 3. Its kernel, display, sound, network and web UI code is used here, including its Raspberry Pi 4 and Pi 5 display, sound and GPU drivers, merged up to BMA800XL 1.4.3 and its later upload speed-up.
+BMCoco, and so BMAmiga, is a fork of [BMA800XL](https://github.com/aminch/bma800xl), the bare metal Atari 800XL emulator for the Raspberry Pi, under the GNU General Public License version 3. Its kernel, display, sound, network and web UI code is used here, including its Raspberry Pi 4 and Pi 5 display, sound and GPU drivers, merged up to BMA800XL 1.4.3 and its later upload speed-up. The updater (`src/update/`, `tools/update/`), the profiles, screen captures and Update pages of the web UI and `tools/webui_dev_server.py` come from its later versions; much of that is from [BMC64](https://github.com/aminch/bmc64).
 
 ## circle-stdlib
 

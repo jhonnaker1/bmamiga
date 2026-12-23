@@ -20,7 +20,9 @@
 
 #include "../host.h"
 #include "bmamiga.h"
+#include "media.h"
 #include "osd.h"
+#include "profiles.h"
 
 #ifndef BMAMIGA_VERSION
 #define BMAMIGA_VERSION "dev"
@@ -35,7 +37,7 @@ static int reboot_needed;
 
 static void save_setting(const char *name, const char *value)
 {
-	if (!host_option_set(name, value) || !host_options_save())
+	if (!bmamiga_option_save(name, value))
 		osd_message("Cannot save bmamiga.cfg", TRUE);
 }
 
@@ -48,7 +50,7 @@ static void save_setting_int(const char *name, int value)
 
 static int setting_on(const char *name, int default_value)
 {
-	const char *value = host_option(name, NULL);
+	const char *value = bmamiga_option(name, NULL);
 	if (value == NULL || *value == '\0')
 		return default_value;
 	return strcmp(value, "1") == 0 || strcmp(value, "yes") == 0
@@ -70,7 +72,7 @@ static void power(int off)
 
 static const char *vsync_mode(void)
 {
-	const char *mode = host_option("vsync", "auto");
+	const char *mode = bmamiga_option("vsync", "auto");
 	if (strcmp(mode, "on") == 0 || strcmp(mode, "1") == 0)
 		return "On";
 	if (strcmp(mode, "off") == 0 || strcmp(mode, "0") == 0)
@@ -86,7 +88,7 @@ static void video_menu(void)
 	static const char *const resolution_names[] = {"Auto", "1920x1080", "1280x720", NULL};
 	int sel = 0;
 	for (;;) {
-		const char *res = host_option("resolution", "auto");
+		const char *res = bmamiga_option("resolution", "auto");
 		int res_index = 0, n_items, k;
 		for (k = 0; resolutions[k] != NULL; k++)
 			if (strcmp(res, resolutions[k]) == 0)
@@ -124,7 +126,7 @@ static void video_menu(void)
 				"Automatic", "On: follow the display", "Off: keep exact time", NULL
 			};
 			static const char *const values[] = {"auto", "on", "off"};
-			const char *mode = host_option("vsync", "auto");
+			const char *mode = bmamiga_option("vsync", "auto");
 			int current = strcmp(mode, "on") == 0 ? 1 : strcmp(mode, "off") == 0 ? 2 : 0;
 			i = osd_choose("Frame Lock", choices, current);
 			if (i >= 0) {
@@ -159,7 +161,7 @@ static void sound_menu(void)
 	static const char *const output_names[] = {"Automatic", "HDMI", "Headphone jack", NULL};
 	int sel = 0;
 	for (;;) {
-		const char *out = host_option("audio_out", "auto");
+		const char *out = bmamiga_option("audio_out", "auto");
 		int out_index = strcmp(out, "hdmi") == 0 ? 1
 		                : strcmp(out, "analog") == 0 || strcmp(out, "headphones") == 0 ? 2 : 0;
 		char volume[8];
@@ -191,7 +193,12 @@ static void sound_menu(void)
 
 /* ---- Network --------------------------------------------------------------- */
 
-static char wifi_ssid[33], wifi_psk[64], wifi_country[3];
+/* The Wi-Fi network: its name, and its password (8 to 63 characters,
+   written in quotes) or a key worked out from it (64 hex digits, written
+   as they are: wifi_psk_raw), as wpa_supplicant.conf has them. From
+   BMCoco and BMApple2. */
+static char wifi_ssid[33], wifi_psk[65], wifi_country[3];
+static int wifi_psk_raw;
 
 static void wpa_path(char *path, size_t size)
 {
@@ -200,18 +207,31 @@ static void wpa_path(char *path, size_t size)
 	snprintf(path, size, "%s%s%s", root, len > 0 && root[len - 1] == '/' ? "" : "/", WPA_CONFIG);
 }
 
-static void copy_quoted(char *dst, size_t size, const char *src)
+/* A value from wpa_supplicant.conf: in quotes up to the last one on the
+   line, as wpa_supplicant reads it (so a password may have a " in it), or
+   up to the end of the line. Returns whether it was in quotes. */
+static int copy_quoted(char *dst, size_t size, const char *src)
 {
-	const char *end;
-	if (*src == '"')
+	const char *end = src + strcspn(src, "\r\n");
+	int quoted = FALSE;
+	if (*src == '"') {
+		const char *last;
 		src++;
-	end = strchr(src, '"');
-	if (end == NULL)
-		end = src + strcspn(src, "\r\n");
+		for (last = end; last > src && last[-1] != '"'; last--)
+			;
+		if (last > src) {
+			end = last - 1;
+			quoted = TRUE;
+		}
+	} else {
+		while (end > src && (end[-1] == ' ' || end[-1] == '\t'))
+			end--;
+	}
 	if ((size_t) (end - src) >= size)
 		end = src + size - 1;
 	memcpy(dst, src, end - src);
 	dst[end - src] = '\0';
+	return quoted;
 }
 
 static void read_wifi_config(void)
@@ -219,6 +239,7 @@ static void read_wifi_config(void)
 	char path[256], line[160];
 	FILE *f;
 	wifi_ssid[0] = wifi_psk[0] = '\0';
+	wifi_psk_raw = FALSE;
 	strcpy(wifi_country, "US");
 	wpa_path(path, sizeof(path));
 	f = fopen(path, "r");
@@ -231,7 +252,7 @@ static void read_wifi_config(void)
 		else if (strncmp(p, "ssid=", 5) == 0 && wifi_ssid[0] == '\0')
 			copy_quoted(wifi_ssid, sizeof(wifi_ssid), p + 5);
 		else if (strncmp(p, "psk=", 4) == 0 && wifi_psk[0] == '\0')
-			copy_quoted(wifi_psk, sizeof(wifi_psk), p + 4);
+			wifi_psk_raw = !copy_quoted(wifi_psk, sizeof(wifi_psk), p + 4);
 	}
 	fclose(f);
 }
@@ -245,7 +266,9 @@ static int write_wifi_config(void)
 	if (f == NULL)
 		return FALSE;
 	fprintf(f, "country=%s\n\nnetwork={\n\tssid=\"%s\"\n", wifi_country, wifi_ssid);
-	if (wifi_psk[0] != '\0')
+	if (wifi_psk[0] != '\0' && wifi_psk_raw)
+		fprintf(f, "\tpsk=%s\n\tkey_mgmt=WPA-PSK\n", wifi_psk);
+	else if (wifi_psk[0] != '\0')
 		fprintf(f, "\tpsk=\"%s\"\n\tkey_mgmt=WPA-PSK\n", wifi_psk);
 	else
 		fprintf(f, "\tkey_mgmt=NONE\n");
@@ -259,6 +282,8 @@ static void edit_wifi(const char *title, char *value, size_t size, int secret)
 	snprintf(text, sizeof(text), "%s", value);
 	if (osd_edit(title, text, size < sizeof(text) ? size : sizeof(text), secret)) {
 		snprintf(value, size, "%s", text);
+		if (value == wifi_psk)
+			wifi_psk_raw = FALSE;     /* typed: a password */
 		if (write_wifi_config())
 			reboot_needed = TRUE;
 		else
@@ -301,8 +326,10 @@ static int scan_wifi(void)
 	chosen = osd_menu("Choose a Wi-Fi Network", items, n, &sel);
 	if (chosen < 0)
 		return 0;
-	if (!aps[chosen].secure || strcmp(wifi_ssid, aps[chosen].ssid) != 0)
+	if (!aps[chosen].secure || strcmp(wifi_ssid, aps[chosen].ssid) != 0) {
 		wifi_psk[0] = '\0';
+		wifi_psk_raw = FALSE;
+	}
 	snprintf(wifi_ssid, sizeof(wifi_ssid), "%s", aps[chosen].ssid);
 	if (!write_wifi_config()) {
 		osd_message("Cannot write " WPA_CONFIG, TRUE);
@@ -321,10 +348,10 @@ static void network_menu(void)
 	int sel = 2;
 	for (;;) {
 		char status[64], tz[16];
-		const char *net = host_option("network", "off");
-		const char *pin = host_option("webui_pin", "");
+		const char *net = bmamiga_option("network", "off");
+		const char *pin = bmamiga_option("webui_pin", "");
 		int device = strcmp(net, "ethernet") == 0 ? 1 : strcmp(net, "wifi") == 0 ? 2 : 0;
-		int minutes = host_option_int("timezone", 0);
+		int minutes = bmamiga_option_int("timezone", 0);
 		int chosen, i;
 
 		read_wifi_config();
@@ -461,8 +488,6 @@ static void offer_reboot(void)
 
 /* ---- Floppy disks -------------------------------------------------------- */
 
-static const char *const floppy_exts[] = {"adf", "adz", "dms", "ipf", "zip", NULL};
-
 static const char *base_name(const char *path)
 {
 	const char *slash = strrchr(path, '/');
@@ -540,7 +565,7 @@ static void floppy_menu(void)
 				continue;
 			}
 		}
-		if (browse(labels[d], path, sizeof path, floppy_exts)) {
+		if (browse(labels[d], path, sizeof path, bmamiga_floppy_exts)) {
 			if (!bmamiga_insert_floppy(d, path))
 				osd_message("That disk can't be used.", TRUE);
 			else if (d == 0)
@@ -550,9 +575,6 @@ static void floppy_menu(void)
 }
 
 /* ---- Hard drives and the CD ------------------------------------------------ */
-
-static const char *const hdf_exts[] = {"hdf", "hdz", NULL};
-static const char *const cd_exts[] = {"iso", "cue", "ccd", "nrg", "mds", "chd", NULL};
 
 /* After a change the Amiga needs: a hard reset now, if wanted. Returns
    TRUE if it was reset (back to the Amiga). */
@@ -606,7 +628,7 @@ static int hard_drive_menu(void)
 				bmamiga_set_cd(NULL);
 				continue;
 			}
-			if (!browse("CD", path, sizeof path, cd_exts))
+			if (!browse("CD", path, sizeof path, bmamiga_cd_exts))
 				continue;
 			bmamiga_set_cd(path);
 			/* A CD32's or CDTV's drive takes it at once; the other Amigas'
@@ -626,7 +648,7 @@ static int hard_drive_menu(void)
 			continue;
 		if (i == 2)
 			bmamiga_set_hard_drive(d, NULL);
-		else if (i == 0 ? browse(labels[d], path, sizeof path, hdf_exts)
+		else if (i == 0 ? browse(labels[d], path, sizeof path, bmamiga_hard_exts)
 		                : browse_folder(labels[d], path, sizeof path))
 			bmamiga_set_hard_drive(d, path);
 		else
@@ -723,7 +745,7 @@ static const char *const rom_exts[] = {"rom", "bin", "a500", "a1200", "a3000", "
 
 static int setup_index(int s)
 {
-	const char *value = host_option(setups[s].key, "");
+	const char *value = bmamiga_option(setups[s].key, "");
 	int i;
 	for (i = 0; setups[s].values[i] != NULL; i++)
 		if (strcmp(value, setups[s].values[i]) == 0)
@@ -738,7 +760,7 @@ static int kickstart_setup(void)
 	static const char *const choices[] = {"Model's", "Choose a File...", NULL};
 	static char dir[512];
 	char path[512];
-	int i = osd_choose("Kickstart", choices, host_option("kickstart", "")[0] != '\0');
+	int i = osd_choose("Kickstart", choices, bmamiga_option("kickstart", "")[0] != '\0');
 	if (i < 0)
 		return FALSE;
 	if (i == 0) {
@@ -764,7 +786,7 @@ static int setup_menu(void)
 	int sel = 0;
 	for (;;) {
 		struct osd_item items[N_SETUPS + 5];
-		const char *kick = host_option("kickstart", "");
+		const char *kick = bmamiga_option("kickstart", "");
 		int n = 0, s, i, chosen;
 		snprintf(kick_name, sizeof kick_name, "%s", kick[0] != '\0' ? base_name(kick) : "Model's");
 		items[n++] = (struct osd_item){"Kickstart", kick_name, OSD_ITEM_SUBMENU, S_KICKSTART};
@@ -796,12 +818,104 @@ static int setup_menu(void)
 	}
 }
 
+/* ---- Profiles -------------------------------------------------------------- */
+
+/* Chooses a profile: with OTHERS, not Main nor the one running (those can't
+   be deleted). Returns FALSE for none. */
+static int choose_profile(const char *title, int others, struct bmamiga_profile *chosen)
+{
+	static struct bmamiga_profile list[PROFILES_MAX];
+	struct osd_item items[PROFILES_MAX];
+	const char *running = bmamiga_profile_running()->id;
+	int n_all = bmamiga_profiles_list(list), n = 0, sel = 0, i;
+	for (i = 0; i < n_all; i++) {
+		int is_running = strcmp(list[i].id, running) == 0;
+		if (others && (is_running || strcmp(list[i].id, PROFILE_MAIN) == 0))
+			continue;
+		if (is_running)
+			sel = n;
+		items[n++] = (struct osd_item) {list[i].name, is_running ? "running" : NULL, 0, i};
+	}
+	i = osd_menu(title, items, n, &sel);
+	if (i < 0)
+		return FALSE;
+	*chosen = list[i];
+	return TRUE;
+}
+
+static void profiles_menu(void)
+{
+	enum { P_SWITCH, P_NEW, P_RENAME, P_DELETE };
+	int sel = 0;
+	for (;;) {
+		static struct bmamiga_profile list[PROFILES_MAX];
+		const struct bmamiga_profile *running = bmamiga_profile_running();
+		int is_main = strcmp(running->id, PROFILE_MAIN) == 0;
+		int can_delete = bmamiga_profiles_list(list) > (is_main ? 1 : 2);
+		struct osd_item items[] = {
+			{"Switch to (reboot)", running->name, OSD_ITEM_SUBMENU, P_SWITCH},
+			{"New from the Settings Now", NULL, OSD_ITEM_SUBMENU, P_NEW},
+			{"Rename This Profile", NULL, is_main ? OSD_ITEM_LABEL : OSD_ITEM_SUBMENU, P_RENAME},
+			{"Delete a Profile", NULL, can_delete ? OSD_ITEM_SUBMENU : OSD_ITEM_LABEL, P_DELETE},
+			{"", NULL, OSD_ITEM_LABEL, -1},
+			{"Each is an Amiga with its own model,", NULL, OSD_ITEM_LABEL, -1},
+			{"setup and drives. Video, sound and", NULL, OSD_ITEM_LABEL, -1},
+			{"network are the same in all.", NULL, OSD_ITEM_LABEL, -1},
+		};
+		struct bmamiga_profile p;
+		char name[PROFILE_NAME_MAX + 1], text[100], why[120];
+		int ok = TRUE;
+		switch (osd_menu("Profiles", items, sizeof items / sizeof items[0], &sel)) {
+		case P_SWITCH:
+			if (!choose_profile("Switch to", FALSE, &p) || strcmp(p.id, running->id) == 0)
+				break;
+			snprintf(text, sizeof text, "Reboot as %s?", p.name);
+			if (!osd_confirm("Switch Profile", text))
+				break;
+			ok = bmamiga_profile_switch(p.id, why, sizeof why);
+			if (ok) {
+				power(0);
+				return;
+			}
+			break;
+		case P_NEW:
+			name[0] = '\0';
+			if (osd_edit("Name of the New Profile", name, sizeof name, FALSE) && name[0]) {
+				ok = bmamiga_profile_create(name, why, sizeof why);
+				if (ok) {
+					snprintf(text, sizeof text, "The Amiga now runs as %s.", name);
+					osd_message(text, TRUE);
+				}
+			}
+			break;
+		case P_RENAME:
+			snprintf(name, sizeof name, "%s", running->name);
+			if (osd_edit("Profile Name", name, sizeof name, FALSE) && name[0])
+				ok = bmamiga_profile_rename(running->id, name, why, sizeof why);
+			break;
+		case P_DELETE:
+			if (!choose_profile("Delete a Profile", TRUE, &p))
+				break;
+			snprintf(text, sizeof text, "Delete %s? Its disk images are kept.", p.name);
+			if (osd_confirm("Delete Profile", text))
+				ok = bmamiga_profile_delete(p.id, why, sizeof why);
+			break;
+		default:
+			return;
+		}
+		if (!ok)
+			osd_message(why, TRUE);
+		if (osd_closing())
+			return;
+	}
+}
+
 /* ---- Main menu ---------------------------------------------------------------- */
 
 void bmamiga_menu(void)
 {
 	enum { M_FLOPPY, M_HARD_DRIVES, M_MODEL, M_SETUP, M_WARP, M_RESET, M_HARD_RESET, M_VIDEO, M_SOUND, M_NETWORK,
-	       M_ABOUT, M_REBOOT, M_OFF };
+	       M_PROFILES, M_ABOUT, M_REBOOT, M_OFF };
 	static int sel = 0;
 	char title[48];
 
@@ -821,6 +935,7 @@ void bmamiga_menu(void)
 			{"Video", NULL, OSD_ITEM_SUBMENU, M_VIDEO},
 			{"Sound", NULL, OSD_ITEM_SUBMENU, M_SOUND},
 			{"Network", NULL, OSD_ITEM_SUBMENU, M_NETWORK},
+			{"Profiles", bmamiga_profile_running()->name, OSD_ITEM_SUBMENU, M_PROFILES},
 			{"About", NULL, OSD_ITEM_SUBMENU, M_ABOUT},
 			{"", NULL, OSD_ITEM_LABEL, -1},
 			{"Reboot", NULL, 0, M_REBOOT},
@@ -845,6 +960,7 @@ void bmamiga_menu(void)
 		case M_VIDEO: video_menu(); break;
 		case M_SOUND: sound_menu(); break;
 		case M_NETWORK: network_menu(); break;
+		case M_PROFILES: profiles_menu(); break;
 		case M_ABOUT: about(); break;
 		case M_REBOOT:
 			if (osd_confirm("Reboot", "Reboot BMAmiga?"))

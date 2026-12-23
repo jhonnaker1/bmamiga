@@ -6,6 +6,8 @@
 #   tools/hostsim/run_tests.sh
 #   BMAMIGA_ROMS=/path/to/roms BMAMIGA_WORKBENCH=/path/to/workbench13.adf \
 #       tools/hostsim/run_tests.sh
+#   tools/hostsim/run_tests.sh --part 1     (to 3: a third of them, so that
+#                                           all can run at the same time)
 #
 # Kickstart ROMs can't be shipped, so the tests start the Amiga with AROS,
 # the free replacement Kickstart that Amiberry comes with. With
@@ -22,12 +24,24 @@ ROOT=$(cd "$HERE/../.." && pwd)
 OUT=$HERE/out
 SIM=$HERE/build/bmamiga_sim
 
+# Build first (make -C tools/hostsim) when running parts at once.
+PART=all
+if [ "${1:-}" = "--part" ]; then
+    PART=$2
+    OUT=$OUT/part$PART
+fi
+
 make -s -C "$HERE" -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)" || exit 1
 
 # The network's sockets (src/port/bmnet.c) first: they need no Amiga.
 make -s -C "$HERE" "$HERE/build/bmnet_test" || exit 1
 if ! "$HERE/build/bmnet_test"; then
     echo "bmnet's tests failed." >&2
+    exit 1
+fi
+make -s -C "$HERE" "$HERE/build/threads_test" || exit 1
+if ! "$HERE/build/threads_test"; then
+    echo "The threads' tests failed." >&2
     exit 1
 fi
 
@@ -130,6 +144,7 @@ elif cmd == 'differ_above':    # A B ROWS: the pictures' first ROWS lines differ
 EOF
 ppm() { python3 "$OUT/ppm.py" "$@"; }
 
+if [ $PART = all ] || [ $PART = 1 ]; then
 echo "AROS, with no Kickstart, on a 50 Hz display"
 run aros 50 "$OUT/aros" "" '1000 shot boot.ppm\n1000 audio\n1001 quit\n'
 check_log aros "machine 50\.[0-9]+ Hz, synchronised to the display" "a PAL Amiga locked to 50 Hz"
@@ -242,6 +257,9 @@ else
     fail stick "a stick at rest holds a direction (see out/stick/log.txt)"
 fi
 
+fi
+
+if [ $PART = all ] || [ $PART = 2 ]; then
 echo "Hard drives and CD"
 # A folder as DH0: and an ISO in the CD drive (uaescsi.device, which
 # Amiberry's file system mounts as CD0:), kept in bmamiga.cfg: mounted by
@@ -400,6 +418,198 @@ else
     fail mounts "the drive list ($(grep "Drive " "$OUT/mounts/log.txt" | tr '\n' ' '))"
 fi
 
+fi
+
+if [ $PART = all ] || [ $PART = 3 ]; then
+echo "Screen captures (Shift+F12, and the web UI's)"
+F12=0x45 DOWN=0x51 ENTER=0x28 ESC=0x29
+# key USAGE FRAME: press at FRAME, release two frames later
+key() { printf '%d key %s 1\\n%d key %s 0\\n' "$2" "$1" $(($2 + 2)) "$1"; }
+# is_capture NAME CAPTURE SHOT...: the PNG in screencaptures/ is the picture of
+# one of the screenshots (which have 5, 6 and 5 bits of each colour)
+is_capture() {
+    local name=$1 capture=$2 shot shots=()
+    shift 2
+    for shot in "$@"; do shots+=("$OUT/$name/$shot.ppm"); done
+    set -- "$name" "$capture"
+    if python3 - "$OUT/$1/screencaptures/$2.png" "${shots[@]}" <<'PY'
+import struct, sys, zlib
+def png(path):
+    d = open(path, 'rb').read()
+    assert d[:8] == b'\x89PNG\r\n\x1a\n'
+    at, chunks = 8, {}
+    while at < len(d):
+        n, kind = struct.unpack('>I4s', d[at:at + 8])
+        body = d[at + 8:at + 8 + n]
+        assert struct.unpack('>I', d[at + 8 + n:at + 12 + n])[0] == zlib.crc32(kind + body)
+        chunks[kind] = body
+        at += 12 + n
+    assert kind == b'IEND'
+    w, h, bits, mode = struct.unpack('>IIBB', chunks[b'IHDR'][:10])
+    raw, size = zlib.decompress(chunks[b'IDAT']), {2: 3, 3: 1}[mode]
+    assert bits == 8 and len(raw) == h * (w * size + 1)
+    out = b''
+    for y in range(h):
+        line = raw[y * (w * size + 1):(y + 1) * (w * size + 1)]
+        assert line[0] == 0
+        out += line[1:]
+    if mode == 3:
+        pal = chunks[b'PLTE']
+        out = b''.join(pal[i * 3:i * 3 + 3] for i in out)
+    return w, h, out
+w, h, picture = png(sys.argv[1])
+masks = (0xf8, 0xfc, 0xf8)
+def is_shot(path):
+    _, size, _, frame = open(path, 'rb').read().split(b'\n', 3)
+    top = w * (h * 9 // 10) * 3  # without the last lines, where messages are
+    return size == b'%d %d' % (w, h) and len(frame) == len(picture) and all(
+        (a ^ b) & masks[i % 3] == 0
+        for i, (a, b) in enumerate(zip(picture[:top], frame[:top])))
+assert any(is_shot(path) for path in sys.argv[2:])
+PY
+    then
+        pass "$1: $2.png is the Amiga's picture"
+    else
+        fail "$1" "$2.png isn't the Amiga's picture"
+    fi
+}
+
+# job FRAME JOB: a web UI request (webjob.c), and its answer 40 frames later
+job() { printf '%d job %s\\n%d job-result\\n' "$1" "$2" $(($1 + 40)); }
+mkdir -p "$OUT/capture/screencaptures"
+echo other > "$OUT/capture/screencaptures/000007-other.png"
+run capture 50 "$OUT/aros" "" "1200 key 0xe1 1\n1202 key $F12 1\n1202 shot a.ppm\n1203 shot b.ppm\n1204 shot c.ppm\n1204 key $F12 0\n1206 key 0xe1 0\n1460 webui capture\n1460 capture-result\n1460 webui capture\n1475 capture-result\n$(key $F12 1480)1500 shot menu.ppm\n1501 webui capture\n1506 capture-result\n$(key $ESC 1520)1700 quit\n"
+check_log capture "Screen capture saved: .*screencaptures/000008-a500\.png" "Shift+F12: numbered after the highest there"
+check_log capture "screen capture result: pending" "the web UI waits for the file"
+check_log capture "screen capture request: busy" "one web UI request at a time"
+check_log capture "screen capture result: 000009-a500\.png" "the web UI gets the name"
+check_log capture "screen capture result: failed" "none while the menu is open"
+is_capture capture 000008-a500 a b c
+if [ "$(cat "$OUT/capture/screencaptures/000007-other.png")" = other ]; then
+    pass "capture: files there are left alone"
+else
+    fail capture "a file there was overwritten"
+fi
+mkdir -p "$OUT/capturefail"
+touch "$OUT/capturefail/screencaptures"
+run capturefail 50 "$OUT/aros" "" '600 webui capture\n600 capture-result timeout\n610 webui capture\n625 capture-result\n630 quit\n'
+check_log capturefail "screen capture result: timed out" "the web UI can give up"
+check_log capturefail "screen capture result: failed" "and hears of a failure"
+
+echo "Disks from the web UI"
+mkdir -p "$OUT/media/disks"
+dd if=/dev/zero of="$OUT/media/disks/a.adf" bs=1024 count=880 2>/dev/null
+cp "$OUT/media/disks/a.adf" "$OUT/media/disks/b.adf"
+dd if=/dev/zero of="$OUT/media/disks/hard.hdf" bs=1024 count=10240 2>/dev/null
+dd if=/dev/zero of="$OUT/media/disks/cd.iso" bs=2048 count=512 2>/dev/null
+run media 50 "$OUT/aros" "" "$(job 600 'insert df0 | disks/a.adf')$(job 650 'insert df1 | disks/b.adf')$(job 700 'insert df2 | disks/a.adf')$(job 750 'insert df2 | disks/cd.iso')$(job 800 'insert df2 | disks/none.adf')$(job 850 'insert dh7 | disks/hard.hdf')$(job 900 media)$(job 950 'eject df1')$(job 1000 'eject df1')$(job 1050 'insert dh0 | disks/hard.hdf')$(job 1200 'insert cd0 | disks/cd.iso')$(job 1350 media)$(job 1400 'eject dh0')$(key $F12 1500)$(job 1520 media)$(job 1570 'eject df0')1650 quit\n"
+check_log media "DF0: disks/a\.adf" "a floppy in DF0:"
+check_log media '"id":"df1","name":"DF1:","kind":"floppy","inserted":true,"resets":false,"image":"disks/b\.adf"' "another in DF1:, in the list"
+check_log media "job result: 409 It is already in DF0:" "not one image in two drives"
+check_log media "job result: 409 Not a disk image for that drive" "nor a CD in a floppy drive"
+check_log media "job result: 409 The disk image can't be read" "nor a file that isn't there"
+check_log media "job result: 400 There is no such drive" "nor a drive that isn't there"
+check_log media "job result: 409 There is no disk in it" "an empty drive has nothing to eject"
+check_log media "job result: 200 The Amiga was hard reset" "a hard drive hard resets the Amiga"
+check_log media '"id":"dh0".*"inserted":true.*"image":"disks/hard\.hdf".*"id":"cd0".*"image":"disks/cd\.iso"' "a hard drive and a CD, in the list"
+check_cfg media "^df0=$" "one ejected with the menu open, and saved so"
+check_cfg media "^dh0=$" "and the hard drive taken out"
+
+echo "Profiles"
+mkdir -p "$OUT/profile/disks"
+cp "$OUT/media/disks/a.adf" "$OUT/media/disks/b.adf" "$OUT/profile/disks/"
+printf 'model=A500\nchip_ram=1024\nvolume=80\ndf0=disks/a.adf\n' > "$OUT/profile/bmamiga.cfg"
+printf 'cpu_24bit_addressing=true\n' > "$OUT/profile/bmamiga.uae"
+run profile 50 "$OUT/aros" "" "$(job 600 'create Work 3.1!')$(job 650 'eject df0')$(job 700 'insert df1 | disks/b.adf')$(job 750 profiles)$(job 800 'delete work-3-1')$(job 850 'rename work-3-1 | My "Amiga"')$(job 900 'rename main | Other')$(job 950 'switch work-3-1')$(job 1000 'switch nothere')$(job 1050 profiles)$(job 1100 'switch main')1400 quit\n"
+check_log profile '"running":"work-3-1".*"id":"main","name":"Main","machine":"Amiga 500[^"]*".*"drive":"DF0:","image":"a\.adf".*"name":"Work 3\.1!"' "a new profile runs, and is listed with Main"
+check_log profile '"name":"My \\"Amiga\\"".*"disks":\[\{"drive":"DF1:","image":"b\.adf"\}\]' "renamed, with its own disks"
+check_log profile "job result: 409 The running profile can't be deleted" "the running one can't be deleted"
+check_log profile "job result: 409 Main keeps its name" "nor Main renamed"
+check_log profile "job result: 409 There is no such profile" "one that isn't there"
+check_log profile "is already running" "nor the running one switched to"
+check_log profile "job result: 202 OK" "a switch is answered"
+check_log profile "reboot requested" "and reboots"
+check_cfg profile "^df0=disks/a\.adf" "Main's drives stay Main's"
+check_cfg profile "^volume=80" "and the shared settings where they were"
+in_file() {
+    if grep -Eq "$3" "$OUT/$1/$2" 2>/dev/null; then pass "$1: $4"; else fail "$1" "$4 ($2)"; fi
+}
+in_file profile profiles/active.txt "^profile=main$" "the one to start with"
+in_file profile profiles/work-3-1/bmamiga.cfg "^df1=disks/b\.adf" "its settings are its own"
+in_file profile profiles/work-3-1/bmamiga.cfg "^chip_ram=1024" "copied from Main's"
+in_file profile profiles/work-3-1/bmamiga.uae "cpu_24bit" "bmamiga.uae too"
+if grep -q volume "$OUT/profile/profiles/work-3-1/bmamiga.cfg"; then
+    fail profile "a shared setting is in the profile"
+else
+    pass "profile: without the shared settings"
+fi
+# The next boots: the other profile, then one that can't be read.
+echo "profile=work-3-1" > "$OUT/profile/profiles/active.txt"
+printf 'model=A1200\ndf1=disks/b.adf\n' > "$OUT/profile/profiles/work-3-1/bmamiga.cfg"
+run profile 50 "$OUT/aros" "" "$(job 600 'delete work-3-1')650 quit\n"
+check_log profile "BMAmiga: profile My \"Amiga\"" "it starts at the next boot"
+check_log profile "Amiga 1200" "with its model"
+check_log profile "DF1: disks/b\.adf" "and disks"
+echo "profile=gone" > "$OUT/profile/profiles/active.txt"
+run profile 50 "$OUT/aros" "" "$(job 600 profiles)$(job 650 'delete work-3-1')$(job 700 profiles)750 quit\n"
+check_log profile "Profile gone can't be read: started Main" "one that can't be read: Main"
+check_log profile '"running":"main","message":"Profile gone' "and the web UI says so"
+if [ -e "$OUT/profile/profiles/work-3-1" ]; then
+    fail profile "the deleted profile is still there"
+else
+    pass "profile: one deleted, with its folder"
+fi
+# Menu, Profiles (ten down), New (one down), a name.
+run profilemenu 50 "$OUT/aros" "" "$(key $F12 600)$(for i in 1 2 3 4 5 6 7 8 9 10; do key $DOWN $((605 + i * 5)); done)665 shot main.ppm\n$(key $ENTER 670)$(key $DOWN 680)685 shot menu.ppm\n$(key $ENTER 690)700 type Mine\n$(key $ENTER 730)745 shot made.ppm\n$(key $ENTER 750)760 shot after.ppm\n800 quit\n"
+in_file profilemenu profiles/mine/profile.txt "^name=Mine$" "New Profile in the menu"
+check_log profilemenu "BMAmiga: new profile Mine" "the Amiga runs as it"
+
+echo "The updater (tools/update/test/run_tests.py tests more of it)"
+# A card with version 0.0.1's files, one of them changed by the user, and a
+# zip with version 99.0.0's.
+mkdir -p "$OUT/update/disks" "$OUT/update-new/disks"
+echo "old kernel" > "$OUT/update/kernel_2712.img"
+echo "old readme" > "$OUT/update/README.txt"
+echo "disable_overscan=1" > "$OUT/update/config.txt"
+printf 'model=A500\n' > "$OUT/update/bmamiga.cfg"
+: > "$OUT/update-history.txt"
+gen() { python3 "$ROOT/tools/update/gen_update_manifest.py" "$@" --history "$OUT/update-history.txt" > /dev/null; }
+mkdir -p "$OUT/update-old"
+cp "$OUT/update"/*.img "$OUT/update"/*.txt "$OUT/update-old/"
+gen release --stage "$OUT/update-old" --version v0.0.1 --update-history
+echo "gpu_mem=64" >> "$OUT/update/config.txt"
+echo "new kernel" > "$OUT/update-new/kernel_2712.img"
+echo "new readme" > "$OUT/update-new/README.txt"
+echo "disable_overscan=0" > "$OUT/update-new/config.txt"
+echo "disks go here" > "$OUT/update-new/disks/README.txt"
+gen package --stage "$OUT/update-new" --version v99.0.0 --out "$OUT/update/bmamiga-update.zip"
+PGDN=0x4e
+UP=0x52
+# Not now (one up from the last row): the Amiga starts, nothing changes.
+run update 50 "$OUT/aros" "" "100 shot list.ppm\n110 job insert df0 | disks/a.adf\n150 job-result\n$(key $PGDN 160)170 shot end.ppm\n$(key $UP 175)$(key $ENTER 185)700 quit\n"
+check_log update "update: /bmamiga-update\.zip found" "a waiting update is found"
+check_log update "job result: 409" "no disks from the web UI on its screen"
+check_log update "Amiga 500" "Not Now starts the Amiga"
+if ppm colour "$OUT/update/list.ppm" 255 137 0 && [ -e "$OUT/update/bmamiga-update.zip" ]; then
+    pass "update: its screen"
+else
+    fail update "no update screen (see out/update/list.ppm), or the zip has gone"
+fi
+in_file update kernel_2712.img "^old kernel" "Not Now changes nothing"
+# Update now (another one up), and yes.
+run update 50 "$OUT/aros" "" "$(key $PGDN 100)$(key $UP 110)$(key $UP 120)$(key $ENTER 130)150 shot sure.ppm\n$(key $ENTER 160)300 shot done.ppm\n$(key $ENTER 310)700 quit\n"
+check_log update "reboot requested" "then it reboots"
+in_file update kernel_2712.img "^new kernel" "the new kernel"
+in_file update README.txt "^new readme" "and files"
+in_file update disks/README.txt "disks go here" "and a new one"
+in_file update config.txt "^gpu_mem=64" "a changed file is kept"
+in_file update backup/kernel/vdev/kernel_2712.img "^old kernel" "the old kernel is backed up"
+if [ -e "$OUT/update/bmamiga-update.zip" ] || [ -e "$OUT/update/update_tmp" ]; then
+    fail update "the zip or update_tmp is still there"
+else
+    pass "update: the zip and its working files are gone"
+fi
+
 echo "Network"
 # An A2065 card on SLiRP, from bmamiga.cfg; then SLiRP itself, through
 # bmnet, as a network card would use it: an address by DHCP, and a name
@@ -475,6 +685,8 @@ if [ -n "${BMAMIGA_ROMS:-}" ] && [ -n "${BMAMIGA_WORKBENCH:-}" ]; then
     else
         fail wbdir "no out.txt in the folder (see out/wbdir/typed.ppm)"
     fi
+fi
+
 fi
 
 echo

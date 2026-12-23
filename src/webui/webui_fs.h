@@ -32,6 +32,8 @@
 #ifndef _webui_fs_h
 #define _webui_fs_h
 
+#include <circle/types.h>
+
 class CSocket;
 
 // GET /api/volumes  -> JSON list of browsable volumes with size/free.
@@ -87,5 +89,10 @@ void WebUiFsRename(CSocket *socket, const char *query);
 // program), like the menu's Run a Program. Answers 202 once queued; the
 // outcome isn't reported.
 void WebUiFsAutostart(CSocket *socket, const char *query);
+
+// The file in vol and path, as a path for the emulator ("SD:/disks/x.adf").
+// FALSE if there is none; the error response has been sent.
+boolean WebUiFsImagePath(CSocket *socket, const char *query, char *out,
+                         unsigned size);
 
 #endif

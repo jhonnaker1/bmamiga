@@ -41,8 +41,12 @@
 #include "amiberry_embed.h"
 
 #include "../host.h"
+#include "../update/update.h"
 #include "bmamiga.h"
 #include "osd.h"
+#include "profiles.h"
+#include "screen_capture.h"
+#include "webjob.h"
 
 #ifndef BMAMIGA_VERSION
 #define BMAMIGA_VERSION "dev"
@@ -54,8 +58,7 @@ void bmamiga_core_eject_floppy(int drive);
 void bmamiga_core_set_floppy_speed(int speed);
 uint32_t bmamiga_core_peek_long(uint32_t addr);
 /* circle_fatfs_sectorcache_patch.diff's counters (none in the simulator). */
-void fatfs_disk_stats(unsigned *reads, unsigned *hits, unsigned long long *read_us, unsigned *writes)
-	__attribute__((weak));
+void fatfs_disk_stats(unsigned long long stats[9]) __attribute__((weak));
 int bmamiga_core_set_config(const char *lines);
 int bmamiga_core_set_hard_drives(const char *const paths[4], const char *const names[4]);
 void bmamiga_core_set_cd(const char *path, int builtin);
@@ -80,7 +83,7 @@ const char *bmamiga_sd_root(void)
 
 static int option_on(const char *name, int default_value)
 {
-	const char *value = host_option(name, NULL);
+	const char *value = bmamiga_option(name, NULL);
 	if (value == NULL || *value == '\0')
 		return default_value;
 	return strcmp(value, "1") == 0 || strcmp(value, "on") == 0
@@ -89,12 +92,12 @@ static int option_on(const char *name, int default_value)
 
 static void save_setting(const char *name, const char *value)
 {
-	if (!host_option_set(name, value) || !host_options_save())
+	if (!bmamiga_option_save(name, value))
 		LOG("cannot save %s= in bmamiga.cfg\n", name);
 }
 
 /* SD card folders: the root (root= in the simulator) and NAME. */
-static void sd_path(char *out, size_t size, const char *name)
+void bmamiga_sd_path(char *out, size_t size, const char *name)
 {
 	const char *root = bmamiga_sd_root();
 	size_t len = strlen(root);
@@ -134,7 +137,7 @@ const char *bmamiga_model_name(int model)
 
 int bmamiga_model(void)
 {
-	const char *id = host_option("model", "A500");
+	const char *id = bmamiga_option("model", "A500");
 	int i;
 	for (i = 0; i < N_MODELS; i++)
 		if (strcmp(id, models[i].id) == 0)
@@ -225,7 +228,7 @@ static int options_dirty;
 static void update_sync_mode(void)
 {
 	static int decided;
-	const char *mode = host_option("vsync", "auto");
+	const char *mode = bmamiga_option("vsync", "auto");
 	int lock;
 	if (strcmp(mode, "off") == 0 || strcmp(mode, "0") == 0)
 		lock = FALSE;
@@ -311,6 +314,40 @@ void bmamiga_display_mode_changed(void)
 	apply_view();
 }
 
+/* The core's picture for a screen capture, in its own colours. */
+static void capture_picture(const void *data, int w, int h, size_t pitch)
+{
+	int x, y;
+	for (y = 0; y < h; y++) {
+		const uint8_t *row = (const uint8_t *) data + y * pitch;
+		uint8_t *out = bmamiga_capture_line(w, h, y);
+		if (out == NULL)
+			return;
+		for (x = 0; x < w; x++, out += 3) {
+			if (pixel_format == RETRO_PIXEL_FORMAT_XRGB8888) {
+				uint32_t p = ((const uint32_t *) row)[x];
+				out[0] = (uint8_t) (p >> 16);
+				out[1] = (uint8_t) (p >> 8);
+				out[2] = (uint8_t) p;
+			} else {
+				unsigned p = ((const uint16_t *) row)[x];
+				unsigned r, g, b = p & 31;
+				if (pixel_format == RETRO_PIXEL_FORMAT_RGB565) {
+					r = p >> 11;
+					g = p >> 5 & 63;
+					out[1] = (uint8_t) (g << 2 | g >> 4);
+				} else {
+					r = p >> 10 & 31;
+					g = p >> 5 & 31;
+					out[1] = (uint8_t) (g << 3 | g >> 2);
+				}
+				out[0] = (uint8_t) (r << 3 | r >> 2);
+				out[2] = (uint8_t) (b << 3 | b >> 2);
+			}
+		}
+	}
+}
+
 /* A picture from the core: into the frame buffer as RGB565. */
 static void core_video(const void *data, unsigned w, unsigned h, size_t pitch)
 {
@@ -321,6 +358,8 @@ static void core_video(const void *data, unsigned w, unsigned h, size_t pitch)
 		w = FB_W;
 	if (h > FB_H)
 		h = FB_H;
+	if (bmamiga_capture_wanted())
+		capture_picture(data, (int) w, (int) h, pitch);
 	for (y = 0; y < h; y++) {
 		uint16_t *out = fb_pixels + y * fb_pitch_px;
 		const uint8_t *row = (const uint8_t *) data + y * pitch;
@@ -439,7 +478,7 @@ static const int16_t silence[2048];
 int bmamiga_volume(void)
 {
 	if (volume < 0) {
-		volume = host_option_int("volume", 100);
+		volume = bmamiga_option_int("volume", 100);
 		if (volume < 0 || volume > 100)
 			volume = 100;
 	}
@@ -456,7 +495,7 @@ void bmamiga_set_volume(int v)
 
 static void open_sound(void)
 {
-	unsigned ms = (unsigned) host_option_int("audio_buffer_ms", 60);
+	unsigned ms = (unsigned) bmamiga_option_int("audio_buffer_ms", 60);
 	if (ms < 20)
 		ms = 20;
 	if (ms > 500)
@@ -619,7 +658,7 @@ void bmamiga_eject_floppy(int drive)
 /* floppy_speed: 100 (a real drive), 200, 400, 800, or 0 (turbo). */
 int bmamiga_floppy_speed(void)
 {
-	int speed = host_option_int("floppy_speed", 100);
+	int speed = bmamiga_option_int("floppy_speed", 100);
 	return speed == 0 || speed == 200 || speed == 400 || speed == 800 ? speed : 100;
 }
 
@@ -750,12 +789,12 @@ static void setup_lines(char *out, size_t size)
 	   for the chipset's would wait for ever. */
 	ADD("cpu_threaded=false\n");
 	for (i = 0; i < sizeof words / sizeof words[0]; i++) {
-		const char *value = host_option(words[i].key, "");
+		const char *value = bmamiga_option(words[i].key, "");
 		if (value[0] != '\0')
 			ADD(words[i].format, value);
 	}
 	for (i = 0; i < sizeof numbers / sizeof numbers[0]; i++) {
-		const char *value = host_option(numbers[i].key, "");
+		const char *value = bmamiga_option(numbers[i].key, "");
 		if (value[0] != '\0')
 			ADD(numbers[i].format, atoi(value) / numbers[i].divide);
 	}
@@ -764,10 +803,10 @@ static void setup_lines(char *out, size_t size)
 	   addresses 32 bits. Picasso96 must be on the Amiga's disk (uaegfx in
 	   DEVS:Monitors) for the card to show anything. */
 	{
-		const char *rtg = host_option("rtg", "");
+		const char *rtg = bmamiga_option("rtg", "");
 		if (rtg[0] != '\0')
 			ADD("gfxcard_type=ZorroIII\ngfxcard_size=%d\n", atoi(rtg));
-		if (rtg[0] != '\0' || atoi(host_option("z3_ram", "0")) > 0)
+		if (rtg[0] != '\0' || atoi(bmamiga_option("z3_ram", "0")) > 0)
 			ADD("cpu_24bit_addressing=false\n");
 	}
 	/* The Amiga's network, through the Pi's (src/port/bmnet.c): Amiberry's
@@ -775,7 +814,7 @@ static void setup_lines(char *out, size_t size)
 	   (as AmiKit has it); or SLiRP (NAT), for one, on uaenet.device (a
 	   SANA-II device, on any Amiga) or an A2065 card. */
 	{
-		const char *net = host_option("amiga_network", "");
+		const char *net = bmamiga_option("amiga_network", "");
 		if (strcmp(net, "bsdsocket") == 0)
 			ADD("bsdsocket_emu=true\n");
 		else if (strcmp(net, "uaenet") == 0)
@@ -789,7 +828,7 @@ static void setup_lines(char *out, size_t size)
 	   compiles nothing: the A1200's preset has it on).
 	   Indirect: memory through Amiberry's banks, as the Pi can't reserve
 	   4 GB for the Amiga's memory or trap its I/O as a desktop does. */
-	if (strcmp(host_option("jit", ""), "on") == 0)
+	if (strcmp(bmamiga_option("jit", ""), "on") == 0)
 		ADD("cachesize=16384\ncomp_trustbyte=indirect\ncomp_trustword=indirect\n"
 		    "comp_trustlong=indirect\ncomp_trustnaddr=indirect\n"
 		    "cpu_speed=max\ncycle_exact=false\ncpu_compatible=false\n");
@@ -802,11 +841,11 @@ static void setup_lines(char *out, size_t size)
 	   512 MB, 2026-11-07). Amiberry's "UAE" mapping puts Zorro III at
 	   0x10000000: 512 MB of it and a 64 MB RTG card end at 1.8 GB.
 	   bmamiga.uae can still say otherwise. */
-	if (strcmp(host_option("jit", ""), "on") == 0
-	    && (atoi(host_option("z3_ram", "0")) > 0 || host_option("rtg", "")[0] != '\0'))
+	if (strcmp(bmamiga_option("jit", ""), "on") == 0
+	    && (atoi(bmamiga_option("z3_ram", "0")) > 0 || bmamiga_option("rtg", "")[0] != '\0'))
 		ADD("z3mapping=uae\n");
 	/* The fastest: as fast as the Pi can, which isn't cycle-exact. */
-	if (strcmp(host_option("cpu_speed", ""), "max") == 0)
+	if (strcmp(bmamiga_option("cpu_speed", ""), "max") == 0)
 		ADD("cpu_speed=max\ncycle_exact=false\n");
 	/* Compatible, the default (empty, or "approx" as 0.3.1's test kernels
 	   wrote it): the model's speed and "more compatible" CPU, but not
@@ -815,10 +854,10 @@ static void setup_lines(char *out, size_t size)
 	   of the Pi 5's 20 ms a frame, and more than a Pi 4 or 400 has (Indy
 	   Heat, 2026-11-07). "exact" keeps the model's cycle-exact timing. The
 	   JIT sets the speed itself. */
-	else if (strcmp(host_option("cpu_speed", ""), "exact") != 0
-	         && strcmp(host_option("jit", ""), "on") != 0)
+	else if (strcmp(bmamiga_option("cpu_speed", ""), "exact") != 0
+	         && strcmp(bmamiga_option("jit", ""), "on") != 0)
 		ADD("cycle_exact=false\n");
-	sd_path(path, sizeof path, "bmamiga.uae");
+	bmamiga_uae_path(path, sizeof path);
 	f = fopen(path, "r");
 	if (f != NULL) {
 		if (len < size - 1)
@@ -996,7 +1035,7 @@ static void process_input(void)
 	/* The mouse moves since the last frame, as the core reads them. */
 	mouse_dx = mouse_dy = 0;
 	if (host_mouse_read(&dx, &dy, &buttons)) {
-		double speed = host_option_int("mouse_speed", 100) / 100.0;
+		double speed = bmamiga_option_int("mouse_speed", 100) / 100.0;
 		mouse_dx = (int) (dx * speed);
 		mouse_dy = (int) (dy * speed);
 		mouse_buttons = buttons;
@@ -1009,7 +1048,10 @@ static void process_input(void)
 			continue;
 		}
 		if (usage == KEY_MENU) {
-			if (pressed)
+			/* With Shift, a screen capture. */
+			if (pressed && (host_key_modifiers() & 0x22))
+				bmamiga_capture_key();
+			else if (pressed)
 				open_menu = TRUE;
 			continue;
 		}
@@ -1077,7 +1119,7 @@ static const char *core_option(const char *key)
 	if (strcmp(key, "amiberry_audio_rate") == 0)
 		return ao_open == 48000 ? "48000" : ao_open == 44100 ? "44100" : "auto";
 	if (strcmp(key, "amiberry_video_standard") == 0)
-		return host_option("video_standard", "auto");
+		return bmamiga_option("video_standard", "auto");
 	if (strcmp(key, "amiberry_floppy_speed") == 0) {
 		static char speed[8];
 		snprintf(speed, sizeof speed, "%d", bmamiga_floppy_speed());
@@ -1313,7 +1355,8 @@ void emu_autostart_interrupt(const char *path)
 
 int bmamiga_pending_requests(void)
 {
-	return request_power >= 0 || request_coldstart || request_autostart;
+	return request_power >= 0 || request_coldstart || request_autostart
+	       || bmamiga_job_pending();
 }
 
 static void handle_requests(void)
@@ -1326,6 +1369,7 @@ static void handle_requests(void)
 		bmamiga_set_cd(cd_after_reset);
 		cd_after_reset[0] = '\0';
 	}
+	bmamiga_do_jobs(JOBS_RUNNING);
 	if (request_autostart) {
 		request_autostart = FALSE;
 		const char *dot = strrchr(autostart_path, '.');
@@ -1369,6 +1413,7 @@ static void handle_requests(void)
 }
 
 static double last_sync_time;
+static int stopped;   /* Amiberry didn't start: fatal(); or not yet: the updater's screen */
 
 void bmamiga_idle(void)
 {
@@ -1378,8 +1423,17 @@ void bmamiga_idle(void)
 		last_sync_time = now;
 		sync_files();
 	}
+	bmamiga_do_jobs(stopped ? JOBS_STOPPED : JOBS_MENU);
+	bmamiga_refuse_captures();
 	if (request_power >= 0)
 		handle_requests();
+}
+
+void bmamiga_updating(int on)
+{
+	stopped = on;
+	clear_framebuffer();
+	bmamiga_osd_view(on);
 }
 
 /* ---- Main loop ---------------------------------------------------------------- */
@@ -1401,6 +1455,7 @@ static void show_network_address(void)
 static void fatal(const char *text)
 {
 	LOG("%s\n", text);
+	stopped = TRUE;
 	osd_open();
 	osd_message(text, FALSE);
 	for (;;) {
@@ -1431,22 +1486,24 @@ static void report_speed(double now)
 	    speed_frames * 100.0 / (span * bmamiga_core_frame_rate()), speed_frames, span,
 	    mhz, celsius, speed_amiga * 100.0 / span, tasks * 100.0 / span,
 	    log * 100.0 / span, picture * 100.0 / span, warp ? " (warp)" : "");
-	/* The card's reads in the last 10 s (circle_fatfs_sectorcache_patch.diff;
-	   not in the PC simulator): how many, how many the cache had, and the
-	   time spent reading the card, when there were any. */
+	/* The card (and USB sticks) in the last 10 s, when it was used
+	   (circle_fatfs_sectorcache_patch.diff; not in the PC simulator): the
+	   Amiga waits for each read and write, and a small write takes a card
+	   as long as a much bigger one, so those of one sector are counted. */
 	if (fatfs_disk_stats != NULL) {
-		static unsigned last_reads, last_hits, last_writes;
-		static unsigned long long last_us;
-		unsigned reads, hits, writes;
-		unsigned long long us;
-		fatfs_disk_stats(&reads, &hits, &us, &writes);
-		if (reads != last_reads || writes != last_writes)
-			LOG("card: %u reads (%u cached), %.1f s reading, %u writes\n",
-			    reads - last_reads, hits - last_hits, (us - last_us) / 1e6, writes - last_writes);
-		last_reads = reads;
-		last_hits = hits;
-		last_us = us;
-		last_writes = writes;
+		static unsigned long long last[9];
+		unsigned long long now_[9], d[9];
+		int i;
+		fatfs_disk_stats(now_);
+		for (i = 0; i < 9; i++) {
+			d[i] = now_[i] - last[i];
+			last[i] = now_[i];
+		}
+		if (d[0] != 0 || d[4] != 0)
+			LOG("card: %llu reads (%llu cached), %llu KB in %.2f s; "
+			    "%llu writes (%llu of one sector), %llu KB in %.2f s, slowest %.0f ms\n",
+			    d[0], d[1], d[2] / 2, d[3] / 1e6,
+			    d[4], d[5], d[6] / 2, d[7] / 1e6, now_[8] / 1e3);
 	}
 	sound_report();
 	/* bench=1: tools/bench's floppy counts its loops at $F0; how many a
@@ -1469,13 +1526,13 @@ static void report_speed(double now)
    does a network that is off or has failed, or one minute. */
 static void wait_for_network(const char *version)
 {
-	const char *value = host_option("wait_for_network", "0");
+	const char *value = bmamiga_option("wait_for_network", "0");
 	double start, now;
 	int shown = -1;
 	if (strcmp(value, "1") != 0 && strcasecmp(value, "yes") != 0
 	    && strcasecmp(value, "true") != 0 && strcasecmp(value, "on") != 0)
 		return;
-	if (strcmp(host_option("network", "off"), "off") == 0)
+	if (strcmp(bmamiga_option("network", "off"), "off") == 0)
 		return;
 	start = host_time();
 	for (;;) {
@@ -1525,23 +1582,28 @@ void bmamiga_main(void)
 			host_sleep_us(1000000);
 	}
 	fb_pitch_px = pitch / 2;
+	bmamiga_profiles_start();
 	clear_framebuffer();
 	apply_view();
 	measure_refresh_rate();
 
-	sd_path(system_dir, sizeof system_dir, "roms");
-	sd_path(save_dir, sizeof save_dir, "saves");
+	/* An update waiting on the card shows its screen before the Amiga
+	   starts, and returns if the user goes on without it. */
+	update_run_if_pending();
+
+	bmamiga_sd_path(system_dir, sizeof system_dir, "roms");
+	bmamiga_sd_path(save_dir, sizeof save_dir, "saves");
 	for (d = 0; d < BMAMIGA_FLOPPIES; d++) {
 		char key[8];
 		snprintf(key, sizeof key, "df%d", d);
-		snprintf(floppy[d], sizeof floppy[d], "%s", host_option(key, ""));
+		snprintf(floppy[d], sizeof floppy[d], "%s", bmamiga_option(key, ""));
 	}
 	for (d = 0; d < BMAMIGA_HARD_DRIVES; d++) {
 		char key[8];
 		snprintf(key, sizeof key, "dh%d", d);
-		snprintf(hard_drive[d], sizeof hard_drive[d], "%s", host_option(key, ""));
+		snprintf(hard_drive[d], sizeof hard_drive[d], "%s", bmamiga_option(key, ""));
 	}
-	snprintf(cd_image, sizeof cd_image, "%s", host_option("cd0", ""));
+	snprintf(cd_image, sizeof cd_image, "%s", bmamiga_option("cd0", ""));
 
 	{
 		char version[64];
@@ -1602,6 +1664,11 @@ void bmamiga_main(void)
 			watch_usb_sticks();
 		speed_amiga += host_time() - amiga_start;
 		speed_frames++;
+		if (bmamiga_do_captures()) {
+			/* The Amiga stood still while it was saved. */
+			frame_start = 0.0;
+			bmamiga_core_sync_clock();
+		}
 		/* Frames without sound (the Amiga starting): silence instead,
 		   so that the output doesn't run dry. */
 		if (audio_this_frame == 0)
@@ -1610,6 +1677,8 @@ void bmamiga_main(void)
 			core_running = TRUE;
 			bmamiga_osd_view(FALSE);   /* the start-up screen goes */
 			insert_saved_media();
+			if (bmamiga_profiles_message()[0] != '\0')
+				osd_notify(bmamiga_profiles_message());
 		}
 		follow_frame_rate();
 

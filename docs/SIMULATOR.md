@@ -64,6 +64,9 @@ originals):
 BMAMIGA_ROMS=/path/to/roms BMAMIGA_WORKBENCH=/path/to/workbench13.adf tools/hostsim/run_tests.sh
 ```
 
+`--part 1`, `2` or `3` runs a third of the tests, in a folder of its own, so
+three can run at the same time once the simulator is built.
+
 Each test runs in its own folder under `tools/hostsim/out/`, which stands
 in for the SD card, with its log (`log.txt`) and screenshots (`.ppm`).
 

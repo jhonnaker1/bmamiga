@@ -1,5 +1,78 @@
 # Changelog
 
+## Unreleased
+
+Tried on a Pi 5 with AmigaSYS and AmiKit: the network, IBrowse, a screen
+capture, and a USB stick and a mouse unplugged as it ran. Not yet on a Pi 4,
+and the updater, profiles, the web UI's disks and `.hdf` images only in the
+simulator and its tests.
+
+New, from BMA800XL and BMNeXT:
+
+- The updater: BMAmiga installs a release zip itself, from the web UI's new
+  Update page or copied to the card as `bmamiga-update.zip`. It shows what it
+  would replace first, keeps files you changed, backs up the originals, and
+  finishes an update that a power cut interrupted. It can go back to any
+  earlier release too (`docs/UPDATER.md`)
+- Profiles: more than one Amiga on a card, each with its own model, setup
+  and drives, from the menu or the web UI's Profiles page
+- Screen captures: Shift+F12, or the web UI, saves the Amiga's picture as a
+  PNG in `screencaptures`; the web UI shows them
+- The web UI puts disks in the drives and takes them out as the Amiga runs:
+  a disk image's Actions, and the dashboard's Disks card
+
+Amiberry:
+
+- Amiberry 8.6.0 as released (6f4ba1a, 2026-12-18), 171 commits after the
+  one in 0.6.2. Its bsdsocket.library is rewritten: a program that waits for
+  the network now waits in a thread of its own, which BMAmiga's threads and
+  sockets had to learn (`poll()`, waits that end as soon as the other end of
+  a pipe changes, and sleeping while every thread waits for a time)
+
+Fixed:
+
+From BMNeXT, BMMacintosh, BMAtariST and BMDOS:
+
+- Pi 4 and 5: a frame that is a little late for the display is shown at the
+  next refresh without waiting for another one, so one slow frame no longer
+  costs a second one. There are three picture buffers instead of two (two
+  where three don't fit, such as a 1920x1080 RTG screen in the Pi 5's
+  framebuffer) and three display lists
+- Changing a Wi-Fi setting in the menu keeps a Wi-Fi key of 64 hex digits
+  (it was cut to 63 and put in quotes, which broke Wi-Fi) and a password
+  with a " in it
+- Requests to the firmware from two cores can't mix up their answers, such
+  as the Pi 5's fan reading a wrong temperature (in Circle since)
+- The CRT effect's scanlines on displays of more than 1080 lines, such as
+  1920x1200: a tall picture was drawn at half the display's lines, fewer
+  than its own, and they vanished. It is drawn at 1080 now
+- The picture keeps its shape on a display narrower than it, such as a 5:4
+  monitor (1280x1024): it was squashed to the display's width
+
+From Circle, ahead of its next release:
+
+- HDMI sound: a refill that comes late can't overwrite the buffer being
+  played
+- Pi 4 and 5: unplugging a USB device while something is being sent to it
+  can't stop the kernel
+- A USB device BMAmiga has no driver for keeps its address, so the next one
+  plugged in can't get the same
+
+The card:
+
+- Hard disk images (`.hdf`) are read 16 KB at a time, as Amiberry asks, not
+  in 16 pieces of 1 KB, each a read of the card that the Amiga waited for.
+  Other big reads of a file, such as CD images, gain too
+- The log's `card:` line (every 10 s) has the writes' times too, how many
+  were of a single sector and the slowest, to see whether small writes hold
+  the Amiga up as they did the NeXT in BMNeXT
+
+Also:
+
+- Circle's USB mouse driver no longer counts a receiver's vendor-specific
+  part as the mouse's. This doesn't make the Geezer 2.4G set's mouse
+  (`1ea7:0066`, issue #3) work: isiswing tried it, and it still doesn't move
+
 ## 0.6.2 – 2026-11-18
 
 USB sticks, a network and web UI that keep up while the Amiga is busy, the

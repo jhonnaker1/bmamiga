@@ -38,6 +38,8 @@ enum {
 /* platform.c */
 void bmamiga_main(void);
 const char *bmamiga_sd_root(void);
+/* NAME in the SD card's root, as a path. */
+void bmamiga_sd_path(char *out, size_t size, const char *name);
 /* The frame buffer, for the on-screen display. */
 uint16_t *bmamiga_framebuffer(int *pitch_px);
 /* Shows the on-screen display's 640x480 area (TRUE) or the Amiga's
@@ -95,6 +97,9 @@ void bmamiga_hard_reset(void);
 /* The sound volume, 0-100 (kept in bmamiga.cfg). */
 int bmamiga_volume(void);
 void bmamiga_set_volume(int volume);
+/* The updater's screen is up, before Amiberry starts (src/update/): shows
+   the on-screen display's area, and disks can't be changed meanwhile. */
+void bmamiga_updating(int on);
 /* Reboot or power off, closing files first. */
 void bmamiga_request_power(int power_off);
 /* Starts the Amiga again (the web UI). */

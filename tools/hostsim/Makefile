@@ -24,7 +24,7 @@ BMA_THREADS := $(foreach f,create join detach self mutex_init mutex_destroy mute
                  cond_broadcast cond_wait cond_timedwait,-Dpthread_$(f)=bma_pthread_$(f)) \
                -Dsched_yield=bma_sched_yield
 BMA_FLAGS := -Dclock_gettime=bma_clock_gettime -Dclock_gettime_nsec_np=bma_clock_gettime_nsec_np \
-             -Dnanosleep=bma_nanosleep -Dusleep=bma_usleep $(BMA_THREADS) -DBMAMIGA_BMNET=2 \
+             -Dnanosleep=bma_nanosleep -Dusleep=bma_usleep $(BMA_THREADS) -DBMAMIGA_BMNET=3 \
              -DMAX_INPUT_DEVICES=8
 
 CFLAGS = -O2 -g -std=gnu11 -I $(ROOT)/src/port -I $(AMIBERRY)/libretro \
@@ -32,8 +32,13 @@ CFLAGS = -O2 -g -std=gnu11 -I $(ROOT)/src/port -I $(AMIBERRY)/libretro \
          -DBMAMIGA_HOST_LIBC
 
 AMIBERRY_LIB := $(OUT)/amiberry/libamiberry.a
-PORT_OBJS := $(addprefix $(OUT)/port/,platform.o keys.o osd.o menu.o clock.o bmnet.o) $(OUT)/port/threads.o
-OBJS := $(PORT_OBJS) $(OUT)/host_sim.o $(OUT)/live.o
+PORT_OBJS := $(addprefix $(OUT)/port/,platform.o keys.o osd.o menu.o clock.o bmnet.o \
+               media.o profiles.o webjob.o screen_capture.o) $(OUT)/port/threads.o
+# The updater (src/update/), with the card's files in the test's folder.
+UPDATE_OBJS := $(addprefix $(OUT)/update/,update_boot.o update_view.o update_host.o \
+                 update_apply.o update_plan.o update_manifest.o update_zip.o \
+                 update_hash.o sd_fs_posix.o sd_fs_file.o)
+OBJS := $(PORT_OBJS) $(UPDATE_OBJS) $(OUT)/host_sim.o $(OUT)/live.o
 
 all: $(OUT)/bmamiga_sim
 
@@ -57,9 +62,25 @@ $(AMIBERRY_LIB): $(OUT)/amiberry/flags FORCE
 	    CPPFLAGS="$(BMA_FLAGS)" NET_CFLAGS="-include $(ROOT)/src/port/bmnet.h" $@
 
 $(OUT)/port/%.o: $(ROOT)/src/port/%.c $(ROOT)/src/port/bmamiga.h $(ROOT)/src/port/osd.h \
-                 $(ROOT)/src/port/bmnet.h $(ROOT)/src/host.h
+                 $(ROOT)/src/port/bmnet.h $(ROOT)/src/host.h \
+                 $(ROOT)/src/port/media.h $(ROOT)/src/port/profiles.h \
+                 $(ROOT)/src/port/screen_capture.h $(ROOT)/src/port/webjob.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -Wall -Wextra -Wno-unused-parameter -c -o $@ $<
+
+UPDATE_HEADERS := $(wildcard $(ROOT)/src/update/*.h) $(ROOT)/src/sdcard/sd_fs.h \
+                  $(ROOT)/src/host.h $(ROOT)/src/port/bmamiga.h
+$(OUT)/update/%.o: $(ROOT)/src/update/%.c $(UPDATE_HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -Wall -Wextra -c -o $@ $<
+
+$(OUT)/update/sd_fs_posix.o: $(ROOT)/tools/sdcard/sd_fs_posix.c $(UPDATE_HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -Wall -Wextra -c -o $@ $<
+
+$(OUT)/update/sd_fs_file.o: $(ROOT)/src/sdcard/sd_fs_file.c $(UPDATE_HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -Wall -Wextra -c -o $@ $<
 
 $(OUT)/port/threads.o: $(ROOT)/src/port/circle/threads.c
 	@mkdir -p $(dir $@)
@@ -78,6 +99,14 @@ $(OUT)/live.o: live.c live.h
 $(OUT)/bmnet_test: bmnet_test.c $(ROOT)/src/port/bmnet.c $(ROOT)/src/port/bmnet.h $(ROOT)/src/host.h
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -g -std=gnu11 -DBMAMIGA_HOST_LIBC -Wall -I $(ROOT)/src/port -o $@ bmnet_test.c $(ROOT)/src/port/bmnet.c -lpthread
+
+# The threads' own test (threads_test.c), with bmnet's waits.
+$(OUT)/threads_test: threads_test.c $(ROOT)/src/port/bmnet.c $(ROOT)/src/port/bmnet.h \
+                     $(ROOT)/src/port/circle/threads.c $(ROOT)/src/port/clock.c $(ROOT)/src/host.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -std=gnu11 -DBMAMIGA_HOST_LIBC -Wall $(BMA_THREADS) -I $(ROOT)/src/port \
+	    -I $(AMIBERRY)/libretro/libco -o $@ threads_test.c $(ROOT)/src/port/bmnet.c \
+	    $(ROOT)/src/port/circle/threads.c $(ROOT)/src/port/clock.c $(AMIBERRY)/libretro/libco/libco.c
 
 clean:
 	rm -rf $(OUT)

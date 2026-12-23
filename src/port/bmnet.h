@@ -34,6 +34,7 @@
 #include <sys/types.h>
 #include <sys/time.h>
 #include <sys/select.h>
+#include <poll.h>
 #include <sys/socket.h>
 #ifdef __circle__
 /* newlib for Circle's sockaddr_in has no sin_zero: 8 bytes, where the
@@ -67,8 +68,12 @@ struct sockaddr_in {
 #include <functional>
 #include <map>
 #include <memory>
+#include <iostream>
 #include <mutex>
+#include <set>
+#include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #endif
 
@@ -173,12 +178,15 @@ struct servent {
 extern "C" {
 #endif
 
-/* bmnet's descriptors, and a set of them for select(). */
+/* bmnet's descriptors, and a set of them for select(): laid out as the
+   system's are, a bit for each descriptor from 0 up in 32-bit words, as
+   Amiberry makes its own for select() on macOS (bsdsocket_host.cpp's
+   host_wait_poll()), only as long as the highest it asks for needs. */
 #define BMNET_FD_BASE 1024
 #define BMNET_MAX     256
 
 typedef struct {
-	uint32_t bits[BMNET_MAX / 32];
+	uint32_t bits[(BMNET_FD_BASE + BMNET_MAX) / 32];
 } bmnet_fd_set;
 
 static inline int bmnet_fd_index(int fd)
@@ -188,19 +196,17 @@ static inline int bmnet_fd_index(int fd)
 
 static inline void bmnet_fd_put(int fd, bmnet_fd_set *set, int on)
 {
-	int i = bmnet_fd_index(fd);
-	if (set == NULL || i < 0)
+	if (set == NULL || bmnet_fd_index(fd) < 0)
 		return;
 	if (on)
-		set->bits[i / 32] |= 1u << (i % 32);
+		set->bits[fd / 32] |= 1u << (fd % 32);
 	else
-		set->bits[i / 32] &= ~(1u << (i % 32));
+		set->bits[fd / 32] &= ~(1u << (fd % 32));
 }
 
 static inline int bmnet_fd_get(int fd, const bmnet_fd_set *set)
 {
-	int i = bmnet_fd_index(fd);
-	return set != NULL && i >= 0 && (set->bits[i / 32] >> (i % 32)) & 1;
+	return set != NULL && bmnet_fd_index(fd) >= 0 && (set->bits[fd / 32] >> (fd % 32)) & 1;
 }
 
 int bmnet_socket(int domain, int type, int protocol);
@@ -221,6 +227,7 @@ int bmnet_getsockname(int fd, struct sockaddr *addr, socklen_t *len);
 int bmnet_getpeername(int fd, struct sockaddr *addr, socklen_t *len);
 int bmnet_select(int nfds, bmnet_fd_set *r, bmnet_fd_set *w, bmnet_fd_set *x,
                  struct timeval *timeout);
+int bmnet_poll(struct pollfd *fds, nfds_t count, int ms);
 int bmnet_close(int fd);
 ssize_t bmnet_read(int fd, void *buf, size_t len);
 ssize_t bmnet_write(int fd, const void *buf, size_t len);
@@ -278,6 +285,7 @@ struct servent *bmnet_getservbyport(int port, const char *proto);
 #define getsockname(f, a, l)       bmnet_getsockname(f, a, l)
 #define getpeername(f, a, l)       bmnet_getpeername(f, a, l)
 #define select(n, r, w, x, t)      bmnet_select(n, r, w, x, t)
+#define poll(p, n, t)              bmnet_poll(p, n, t)
 #define close(f)                   bmnet_close(f)
 #define read(f, b, l)              bmnet_read(f, b, l)
 #define write(f, b, l)             bmnet_write(f, b, l)
