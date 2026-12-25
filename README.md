@@ -14,9 +14,10 @@ which is based on [BMC64](https://github.com/randyrossi/bmc64) by Randy
 Rossi. The emulator is replaced by Amiberry; the kernel, display, sound,
 network and web UI come from those projects.
 
-**BMAmiga is in development.** It runs in the PC simulator
-(`tools/hostsim`), and its Raspberry Pi 4 and 5 kernels build, but it
-hasn't been tried on a real Pi yet. See [the User Guide](docs/USER_GUIDE.md),
+**BMAmiga is in development.** Version 0.7.0 has been run on a real
+Raspberry Pi 5, with AmigaSYS and AmiKit. It hasn't been tried on a Pi 4
+yet; the last version tried on one was 0.6.0. The [changelog](CHANGELOG.md)
+says more about what was tested. See [the User Guide](docs/USER_GUIDE.md),
 [Installation](docs/INSTALLATION.md) and [the other documents](docs/README.md).
 
 ## How it works
