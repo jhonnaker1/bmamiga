@@ -1327,6 +1327,53 @@ void host_cpu_status(unsigned *mhz, unsigned *celsius) {
   *celsius = throttle ? throttle->GetTemperature() : 0;
 }
 
+#if AARCH == 64
+// COUNT turns of 16 additions, each waiting for the one before: 16 cycles a
+// turn on the Pi 3, 4 and 5's cores, whatever is in the caches.
+static u64 TimeCycles(u64 count) {
+  u64 start, end, x = 0;
+  asm volatile("isb\n mrs %0, cntpct_el0\n isb\n"
+               "1:\n"
+               ".rept 16\n add %2, %2, #1\n .endr\n"
+               "subs %3, %3, #1\n b.ne 1b\n"
+               "isb\n mrs %1, cntpct_el0\n"
+               : "=&r"(start), "=&r"(end), "+r"(x), "+r"(count)
+               :
+               : "cc");
+  return end - start;
+}
+#endif
+
+double host_cpu_measure(void) {
+#if AARCH == 64
+  const u64 turns = 1000;
+  u64 frequency, best = 0;
+  asm volatile("mrs %0, cntfrq_el0" : "=r"(frequency));
+  // The quickest of three, as an interrupt makes one longer.
+  for (int i = 0; i < 3; i++) {
+    u64 ticks = TimeCycles(turns);
+    if (best == 0 || ticks < best) {
+      best = ticks;
+    }
+  }
+  return best > 0 ? turns * 16.0 * frequency / best / 1e6 : 0.0;
+#else
+  return 0.0;
+#endif
+}
+
+int host_cpu_throttled(unsigned *flags) {
+  CBcmPropertyTags tags;
+  TPropertyTagSimple tag;
+  tag.nValue = 0;
+  *flags = 0;
+  if (!tags.GetTag(PROPTAG_GET_THROTTLED, &tag, sizeof tag, 4)) {
+    return 0;
+  }
+  *flags = tag.nValue;
+  return 1;
+}
+
 void host_sleep_us(unsigned us) {
   // Sleep in small steps so Circle's tasks keep running.
   double end = host_time() + us / 1000000.0;

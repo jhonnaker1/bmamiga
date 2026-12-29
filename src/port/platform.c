@@ -1473,6 +1473,53 @@ static void fatal(const char *text)
 static unsigned speed_frames;
 static double speed_since, speed_amiga;
 
+/* The ARM's clock as timed (host_cpu_measure()), once a second. */
+static double arm_sum, arm_least;
+static unsigned arm_times;
+
+static void measure_arm(void)
+{
+	double mhz = host_cpu_measure();
+	if (mhz <= 0.0)
+		return;
+	if (arm_times == 0 || mhz < arm_least)
+		arm_least = mhz;
+	arm_sum += mhz;
+	arm_times++;
+}
+
+static void throttled_names(unsigned bits, char *text, size_t size)
+{
+	static const char *const names[4] = {"low voltage", "clock capped", "throttled", "warm"};
+	size_t n = 0;
+	int i;
+	snprintf(text, size, "no");
+	for (i = 0; i < 4; i++)
+		if (bits & (1u << i) && n < size)
+			n += (size_t) snprintf(text + n, size - n, "%s%s", n ? ", " : "", names[i]);
+}
+
+/* Whether the Pi is slowed down (issue #4): the clock the speed line has is
+   the one asked for. */
+static void report_arm(void)
+{
+	unsigned flags;
+	char now_text[64], since_text[64];
+	if (arm_times == 0)
+		return;
+	if (host_cpu_throttled(&flags)) {
+		throttled_names(flags, now_text, sizeof now_text);
+		throttled_names(flags >> 16, since_text, sizeof since_text);
+	} else {
+		snprintf(now_text, sizeof now_text, "unknown");
+		snprintf(since_text, sizeof since_text, "unknown");
+	}
+	LOG("ARM timed at %.0f MHz on average, %.0f at least; slowed down now: %s; "
+	    "since power-on: %s\n", arm_sum / arm_times, arm_least, now_text, since_text);
+	arm_sum = arm_least = 0.0;
+	arm_times = 0;
+}
+
 static void report_speed(double now)
 {
 	double span = now - speed_since, tasks, log, picture;
@@ -1486,6 +1533,7 @@ static void report_speed(double now)
 	    speed_frames * 100.0 / (span * bmamiga_core_frame_rate()), speed_frames, span,
 	    mhz, celsius, speed_amiga * 100.0 / span, tasks * 100.0 / span,
 	    log * 100.0 / span, picture * 100.0 / span, warp ? " (warp)" : "");
+	report_arm();
 	/* The card (and USB sticks) in the last 10 s, when it was used
 	   (circle_fatfs_sectorcache_patch.diff; not in the PC simulator): the
 	   Amiga waits for each read and write, and a small write takes a card
@@ -1700,6 +1748,7 @@ void bmamiga_main(void)
 			if (host_save_clock())
 				bmamiga_core_sync_clock();   /* the network set the time */
 			show_network_address();
+			measure_arm();
 			if (++speed_seconds >= 10) {
 				speed_seconds = 0;
 				report_speed(now);

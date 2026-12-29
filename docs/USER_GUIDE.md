@@ -91,6 +91,10 @@ what the chosen model has, and choosing anything else is kept in
 | Network (reboot)  | none, bsdsocket.library, uaenet.device, an A2065 card (see The Amiga's network); from BMAmiga's next start, which the menu offers | `amiga_network` (`bsdsocket`, `uaenet`, `a2065`) |
 | JIT (68020+)      | off, on: Amiberry's JIT compiler, which turns the Amiga's code into the Pi's (see below) | `jit` (`on`) |
 
+**Cycle-exact** is for a game or demo that stops, or loses its picture, with
+*Compatible*. One that needs it is Ram Jam's AGA demo *It Can't Be Done*
+(A1200, Kickstart 3.1): with *Compatible* it stops after its list of names.
+
 **Zorro III RAM and the RTG card** sit above the first 16 MB of the
 Amiga's addresses, so either one makes the CPU address 32 bits; both need
 a 68020 or later CPU (*CPU*, or a model that has one). Zorro III RAM is
@@ -570,6 +574,15 @@ ARM's clock and the chip's temperature, and where the time went: emulating
 the Amiga, and showing frames (Circle's tasks, writing the log, and the
 picture, which includes waiting for the display). On a Pi that can't keep
 up, `speed` stays below 100% and `Amiga` near 100%.
+
+```
+BMAmiga: ARM timed at 2399 MHz on average, 2397 at least; slowed down now: no; since power-on: no
+```
+
+The clock above is the one BMAmiga asked for. This line has the one the ARM
+really ran at, timed once a second, and whether the Pi's firmware slows it
+down: `low voltage` (a power supply or cable that is too weak), `clock
+capped`, `throttled`, or `warm`.
 
 ## Troubleshooting
 

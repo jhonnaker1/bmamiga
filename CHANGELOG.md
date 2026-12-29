@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The log says every 10 s how fast the ARM really runs, as timed, and whether
+  the firmware slows it down (low voltage, heat), beside the clock it was
+  asked for (issue #4, reported by pich70)
+- User Guide: *It Can't Be Done* by Ram Jam needs CPU Speed *Cycle-exact*
+
 ## 0.7.0 – 2026-12-23
 
 Tried on a Pi 5 with AmigaSYS and AmiKit: the network, IBrowse, a screen

@@ -241,6 +241,20 @@ void host_cpu_status(unsigned *mhz, unsigned *celsius)
 	*celsius = 0;
 }
 
+/* BMAMIGA_SIM_ARM="<MHz> <flags>": a Pi's, for the log's line of them. */
+double host_cpu_measure(void)
+{
+	const char *s = getenv("BMAMIGA_SIM_ARM");
+	return s != NULL ? atof(s) : 0.0;
+}
+
+int host_cpu_throttled(unsigned *flags)
+{
+	const char *s = getenv("BMAMIGA_SIM_ARM");
+	*flags = 0;
+	return s != NULL && sscanf(s, "%*s %x", flags) == 1;
+}
+
 double host_time(void)
 {
 	double t;

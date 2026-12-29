@@ -200,6 +200,14 @@ size_t host_large_limit(void);
 /* The ARM's clock now, in MHz, and the chip's temperature, in degrees C
    (0 if unknown). */
 void host_cpu_status(unsigned *mhz, unsigned *celsius);
+/* The clock this core really runs at, in MHz, timed in about 20 us (0 if it
+   can't be): host_cpu_status()'s is the one the firmware was asked for,
+   which stays the same when it slows the ARM down. */
+double host_cpu_measure(void);
+/* The firmware's throttling flags: bits 0 to 3 are now (low voltage, ARM
+   clock capped, throttled, soft temperature limit), 16 to 19 the same since
+   power-on. Returns 0 if they can't be read. */
+int host_cpu_throttled(unsigned *flags);
 /* Seconds host_video_present() spent since the last call, in its parts:
    the kernel's tasks, writing the log, and the picture (0 where it isn't
    measured). */
