@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.7.1 – 2026-12-30
+
+Tried on a Pi 5 with AmiKit; the warning on the screen only in the simulator.
+Not yet on a Pi 4.
 
 - The log says every 10 s how fast the ARM really runs, as timed, and whether
   the firmware slows it down (low voltage, heat), beside the clock it was
