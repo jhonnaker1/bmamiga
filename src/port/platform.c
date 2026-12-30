@@ -1520,6 +1520,48 @@ static void report_arm(void)
 	arm_times = 0;
 }
 
+/* The same on the screen, once a second (issue #4: a power supply lead that
+   was too weak looked like a fault of BMAmiga's). Each warning is shown once
+   per start, and waits for a message that is on the screen already. */
+static void warn_throttled(void)
+{
+	static const struct {
+		unsigned bits;
+		const char *text;
+	} warnings[3] = {
+		{0x1, "Low voltage: check the power supply"},
+		{0x8, "The Pi is hot: it may run slower"},
+		{0x6, "The Pi is slowed down: power or heat?"},
+	};
+	static unsigned since_start, pending, shown;
+	static int read_before;
+	unsigned flags, bits;
+	int i;
+	if (host_cpu_throttled(&flags)) {
+		/* What happened between two looks shows in the flags since
+		   power-on; those set before the first look say nothing of
+		   now (a supply's voltage as it comes up, for one). */
+		bits = flags & 0xF;
+		if (read_before)
+			bits |= (flags >> 16) & 0xF & ~since_start;
+		since_start = (flags >> 16) & 0xF;
+		read_before = TRUE;
+		/* The last is for when the reason isn't known. */
+		for (i = 0; i < 3; i++)
+			if (bits & warnings[i].bits && !(shown & (1u << i))
+			    && (i < 2 || (shown | pending) == 0))
+				pending |= 1u << i;
+	}
+	if (pending == 0 || osd_notifying())
+		return;
+	for (i = 0; !(pending & (1u << i)); i++)
+		;
+	pending &= ~(1u << i);
+	shown |= 1u << i;
+	LOG("warning: %s\n", warnings[i].text);
+	osd_notify_for(warnings[i].text, 8.0);
+}
+
 static void report_speed(double now)
 {
 	double span = now - speed_since, tasks, log, picture;
@@ -1749,6 +1791,7 @@ void bmamiga_main(void)
 				bmamiga_core_sync_clock();   /* the network set the time */
 			show_network_address();
 			measure_arm();
+			warn_throttled();
 			if (++speed_seconds >= 10) {
 				speed_seconds = 0;
 				report_speed(now);

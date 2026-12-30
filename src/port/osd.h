@@ -100,6 +100,8 @@ void osd_splash_note(const char *note);
 
 /* Draws a one line message over the emulator's picture, for a few seconds. */
 void osd_notify(const char *text);
+void osd_notify_for(const char *text, double seconds);
+int osd_notifying(void);   /* whether one is shown now */
 /* Called by the video output each frame: draws the notification, if any. */
 void osd_draw_notification(uint16_t *fb, int pitch_px, int w, int h);
 

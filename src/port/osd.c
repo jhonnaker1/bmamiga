@@ -980,10 +980,20 @@ int osd_browse_dir(const char *title, char *dir, size_t dir_size, char *path, si
 static char notify_text[OSD_COLS + 1];
 static double notify_until;
 
-void osd_notify(const char *text)
+void osd_notify_for(const char *text, double seconds)
 {
 	fit(notify_text, sizeof(notify_text), text, OSD_COLS - 2);
-	notify_until = host_time() + 3.0;
+	notify_until = host_time() + seconds;
+}
+
+void osd_notify(const char *text)
+{
+	osd_notify_for(text, 3.0);
+}
+
+int osd_notifying(void)
+{
+	return notify_text[0] != '\0';
 }
 
 void osd_draw_notification(uint16_t *fb, int pitch_px, int w, int h)

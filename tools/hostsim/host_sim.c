@@ -241,7 +241,9 @@ void host_cpu_status(unsigned *mhz, unsigned *celsius)
 	*celsius = 0;
 }
 
-/* BMAMIGA_SIM_ARM="<MHz> <flags>": a Pi's, for the log's line of them. */
+/* BMAMIGA_SIM_ARM="<MHz> <flags> [<flags>]": a Pi's, for the log's line of
+   them and the warning on the screen. The second flags are those from the
+   fifth look on. */
 double host_cpu_measure(void)
 {
 	const char *s = getenv("BMAMIGA_SIM_ARM");
@@ -251,8 +253,14 @@ double host_cpu_measure(void)
 int host_cpu_throttled(unsigned *flags)
 {
 	const char *s = getenv("BMAMIGA_SIM_ARM");
+	static int looks;
+	unsigned first, later;
+	int n;
 	*flags = 0;
-	return s != NULL && sscanf(s, "%*s %x", flags) == 1;
+	if (s == NULL || (n = sscanf(s, "%*s %x %x", &first, &later)) < 1)
+		return 0;
+	*flags = n == 2 && ++looks >= 5 ? later : first;
+	return 1;
 }
 
 double host_time(void)

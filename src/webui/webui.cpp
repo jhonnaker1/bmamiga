@@ -43,6 +43,8 @@
 
 #include "webui.h"
 
+#include "../host.h"
+
 #if BMC64_WEBUI
 
 #include "webui_assets.h"
@@ -224,10 +226,9 @@ void SocTempField(char *out, unsigned out_size) {
 // bits are "now", bits 16-19 "since boot".
 // "null" if the mailbox query is unavailable (e.g. QEMU).
 void ThrottledField(char *out, unsigned out_size) {
-  CBcmPropertyTags tags;
-  TPropertyTagSimple tag;
-  if (tags.GetTag(PROPTAG_GET_THROTTLED, &tag, sizeof(tag))) {
-    snprintf(out, out_size, "%lu", (unsigned long) tag.nValue);
+  unsigned flags;
+  if (host_cpu_throttled(&flags)) {   // the log's and the warning's too
+    snprintf(out, out_size, "%u", flags);
   } else {
     strncpy(out, "null", out_size);
     out[out_size - 1] = '\0';

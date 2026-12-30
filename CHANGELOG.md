@@ -5,6 +5,10 @@
 - The log says every 10 s how fast the ARM really runs, as timed, and whether
   the firmware slows it down (low voltage, heat), beside the clock it was
   asked for (issue #4, reported by pich70)
+- A warning on the screen when the firmware slows the Pi down: low voltage
+  (the power supply or its cable) or heat. pich70 traced issue #4 to a switch
+  in the power lead, and suggested it. The web UI's dashboard, from BMC64 and
+  BMA800XL, showed the same already
 - User Guide: *It Can't Be Done* by Ram Jam needs CPU Speed *Cycle-exact*
 
 ## 0.7.0 – 2026-12-23

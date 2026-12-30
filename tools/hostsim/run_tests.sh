@@ -167,6 +167,29 @@ check_log timer "display 60\.00 Hz, machine 50\.[0-9]+ Hz, timer paced" "a PAL A
 # Amiberry's own waits, pacing itself, don't count as the Pi's work.
 check_log timer "load [0-9]+% .*, 0 of [0-9]+ frames late" "its pacing isn't counted as load"
 
+echo "The Pi's power and heat"
+# The firmware's flags: 1 low voltage, 2 capped, 4 throttled, 8 warm; from
+# 10000 on the same since power-on.
+BMAMIGA_SIM_ARM="1500 50005" run lowvolt 50 "$OUT/aros" "" '700 quit\n'
+check_log lowvolt "slowed down now: low voltage, throttled; since power-on: low voltage, throttled" "low voltage is in the log"
+if [ "$(grep -c 'warning: ' "$OUT/lowvolt/log.txt")" = 1 ]; then
+    pass "lowvolt: one warning on the screen"
+else
+    fail lowvolt "not one warning (see out/lowvolt/log.txt)"
+fi
+check_log lowvolt "warning: Low voltage" "of the low voltage"
+BMAMIGA_SIM_ARM="2400 50000" run oldvolt 50 "$OUT/aros" "" '700 quit\n'
+check_log oldvolt "slowed down now: no; since power-on: low voltage, throttled" "low voltage before the start is in the log"
+if grep -q "warning: " "$OUT/oldvolt/log.txt"; then
+    fail oldvolt "warned of what was over (see out/oldvolt/log.txt)"
+else
+    pass "oldvolt: no warning of what was over"
+fi
+BMAMIGA_SIM_ARM="2400 0 10000" run dip 50 "$OUT/aros" "" '700 quit\n'
+check_log dip "warning: Low voltage" "a short dip between two looks is warned of"
+BMAMIGA_SIM_ARM="2000 80008" run hot 50 "$OUT/aros" "" '700 quit\n'
+check_log hot "warning: The Pi is hot" "heat is warned of"
+
 echo "Menu"
 # F12 opens it: the selection bar is orange (Workbench's).
 run menu 50 "$OUT/aros" "" '200 key 0x45 1\n201 key 0x45 0\n230 shot menu.ppm\n240 key 0x29 1\n241 key 0x29 0\n280 shot closed.ppm\n281 quit\n'

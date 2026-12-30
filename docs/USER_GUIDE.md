@@ -584,6 +584,10 @@ really ran at, timed once a second, and whether the Pi's firmware slows it
 down: `low voltage` (a power supply or cable that is too weak), `clock
 capped`, `throttled`, or `warm`.
 
+BMAmiga also says so on the screen, once per start, when it happens as it
+runs: *Low voltage: check the power supply*, for one. The Amiga may then run
+too slowly, on some starts and not on others.
+
 ## Troubleshooting
 
 **The Amiga starts with AROS, not Kickstart**: there is no Kickstart for
@@ -595,6 +599,11 @@ the model in `roms` (see Kickstart ROMs). With Amiga Forever's files,
 
 **No sound over HDMI**: try `hdmi_drive=2` in `config.txt`, or
 `audio_out=hdmi` in `cmdline.txt`.
+
+**"Low voltage: check the power supply"**: the Pi gets less than it needs and
+slows itself down. Use the official power supply for your model; a switch,
+an adapter or a thin or long cable in between can be the cause too. The web
+UI's dashboard shows it as well, now and since the Pi was switched on.
 
 **Sound breaks up, or games run slowly**: the Pi may be falling behind
 (see Display and timing): *About* and the log show the load. Choose a
